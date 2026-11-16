@@ -1,0 +1,26 @@
+{
+  "name": "mcu_ide",
+  "version": "0.1.0",
+  "description": "Fogu MCU IDE: editor, compilador e gravador de firmware Fogu para a ESP32-2432S028 (CYD)",
+  "entry": "src/main.fg",
+  "desktop": {
+    "title": "Fogu MCU IDE",
+    "identifier": "com.microaitec.fogu.mcuide",
+    "width": 1360,
+    "height": 860,
+    "minWidth": 900,
+    "minHeight": 560,
+    "ui": "web",
+    "vite": true
+  },
+  "scripts": {
+    "start": "fogu desktop dev",
+    "dev": "fogu desktop dev",
+    "build": "fogu desktop build",
+    "check": "fogu check src"
+  },
+  "dependencies": {
+    "desktop": "https://fogulang.microaitec.com/libs/desktop/0.5.2.tar.gz",
+    "hardware": "https://fogulang.microaitec.com/libs/hardware/0.1.0.tar.gz"
+  }
+}

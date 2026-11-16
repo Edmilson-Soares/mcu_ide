@@ -1,0 +1,25 @@
+// Pino 5 — onEdge: bordas cruas (sem debounce), subida e descida.
+//
+//   pin.onEdge("rising" | "falling" | "both", h)
+// Ligue um sinal ao GPIO22 (CN1) — um sensor, outro pino, um fio ao GND.
+// Conta subidas e descidas e mostra a frequência a cada segundo (mcu.every).
+import mcu from "mcu"
+
+const input = mcu.pin("GPIO22").inputPullUp()
+let rising = 0
+let falling = 0
+let lastRising = 0
+
+input.onEdge("rising", () => { rising += 1 })
+input.onEdge("falling", () => { falling += 1 })
+
+mcu.every(1s, () => {
+    const hz = rising - lastRising
+    lastRising = rising
+    print(`subidas ${rising}  descidas ${falling}  ~${hz} Hz`)
+})
+
+print("sinal no GPIO22")
+loop {
+    mcu.delay(50ms)
+}

@@ -1,0 +1,33 @@
+// NOME: DESCRICAO
+//
+// Biblioteca Rust para a IDE Fogu: os `export fn` cujo corpo começa com
+// `// rust` são só a assinatura; a implementação está em src/lib.rs (mesmo
+// nome em snake_case). A IDE compila o firmware e troca essas funções pelas
+// do Rust. Funções sem `// rust` são Fogu normal (embutido no firmware).
+// Use no seu programa com:
+//     import NOME from "./libs/NOME/NOME.fg"
+//     print(NOME.soma(2, 3))
+import mcu from "mcu"
+
+// Soma dois inteiros (em Rust).
+export fn soma(a: int, b: int): int {
+    // rust
+    return 0
+}
+
+// Os bytes de um texto (em Rust).
+export fn comprimento(s: str): int {
+    // rust
+    return 0
+}
+
+// CRC-8 dos bytes de um texto (em Rust).
+export fn crc8(s: str): int {
+    // rust
+    return 0
+}
+
+// Fogu normal: usa as funções acima.
+export fn resumo(s: str): int {
+    return comprimento(s) * 256 + crc8(s)
+}

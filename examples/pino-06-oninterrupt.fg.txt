@@ -1,0 +1,42 @@
+// Pino 6 — onInterrupt: interrupção com handler imediato e contagem de pulsos.
+//
+//   pin.onInterrupt("falling", h, { immediate: true })  h roda DENTRO da interrupção
+//   pin.pulseCount() / resetPulseCount()                 contados na própria ISR
+//   pin.off() / pin.on()                                 mascara / volta a ouvir
+// No handler imediato: só contas e flags (nada de print, delay ou display).
+// O clique no BOOT liga/desliga a escuta do GPIO22.
+import mcu from "mcu"
+
+const sensor = mcu.pin("GPIO22").inputPullUp()
+const button = mcu.button()
+const PULSE = 1 << 0
+let flags = 0
+let listening = true
+
+sensor.onInterrupt("falling", () => { flags |= PULSE }, { immediate: true })
+
+button.onClick(() => {
+    listening = !listening
+    if listening {
+        sensor.on()
+        print("escuta ligada")
+    } else {
+        sensor.off()
+        print("escuta desligada")
+    }
+})
+
+mcu.every(1s, () => {
+    const n = sensor.pulseCount()
+    sensor.resetPulseCount()
+    print(`pulsos no último segundo: ${n}`)
+})
+
+print("pulsos no GPIO22 · clique no BOOT liga/desliga")
+loop {
+    if flags & PULSE != 0 {
+        flags &= ~PULSE
+        // trabalho pesado fora da interrupção, aqui
+    }
+    mcu.delay(5ms)
+}

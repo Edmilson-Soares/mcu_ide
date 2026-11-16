@@ -1,0 +1,58 @@
+// Fogu MCU IDE — backend (Fogu + lib desktop).
+//
+//   fogu desktop dev        janela com a UI Vite (hot reload)
+//   fogu desktop build      dist/mcu_ide.exe
+//   fogu src/main.fg        sem janela: testa os comandos no terminal
+import desktop from "desktop"
+import boards from "./boards.fg"
+import instances from "./instances.fg"
+import jobs from "./jobs.fg"
+import libs from "./libs.fg"
+import mcu from "./mcu.fg"
+import monitor from "./monitor.fg"
+import settings from "./settings.fg"
+import workspace from "./workspace.fg"
+
+if desktop.embedded {
+    instances.start()
+}
+
+settings.register()
+workspace.register()
+boards.register()
+jobs.register()
+mcu.register()
+monitor.register()
+libs.register()
+
+desktop.command("app.info", fn() {
+    return {
+        fogu: Fogu.version,
+        os: Fogu.os,
+        desktop: desktop.version,
+        workspace: workspace.current(),
+        tree: workspace.tree(),
+        settings: settings.get(),
+    }
+})
+
+desktop.command("instances.others", fn() { return instances.others() })
+
+desktop.onCloseRequested(fn() {
+    monitor.close()
+    instances.stop()
+    return true
+})
+
+if !desktop.embedded {
+    print("comandos:", len(desktop.commandNames()))
+    const b = desktop.call("boards.list")?
+    print("placas:", b.map((x) => x.id).join(", "))
+    print("portas:", desktop.call("ports.list")?)
+    print("exemplos:", len(desktop.call("boards.examples")?))
+    print("toolchain:", desktop.call("toolchain.status")?)
+    print("libs instaladas:", desktop.call("libs.installed")?)
+    print("libs do usuário:", desktop.call("userlibs.list")?)
+    const cat = desktop.call("libs.catalog")?
+    print("catálogo:", cat.map((x) => `${x.name}@${x.latest}`).join(", "))
+}

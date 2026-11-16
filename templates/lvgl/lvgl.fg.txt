@@ -1,0 +1,100 @@
+// lvgl: interface gráfica LVGL 9 na tela da ESP32-2432S028 (CYD), em Rust.
+//
+// Biblioteca Rust para a IDE Fogu: estes `export fn` são só a assinatura
+// (stubs). Cada função cujo corpo começa com `// rust` é implementada em
+// src/lib.rs (mesmo nome em snake_case: setText -> set_text); a IDE compila
+// o firmware normalmente e depois troca essas funções pelas do Rust.
+// Use no seu programa com:
+//     import lvgl from "./libs/lvgl/lvgl.fg"
+//     const d = mcu.display()
+//     const t = mcu.touch()
+//     lvgl.init(d.width(), d.height())
+//     loop { lvgl.poll(t, 20); mcu.delay(20ms) }
+import mcu from "mcu"
+
+// Inicia o LVGL no display já aberto (mcu.display() antes). Devolve 1.
+export fn init(w: int, h: int): int {
+    // rust
+    return 0
+}
+
+// Avança o relógio do LVGL e desenha; chame a cada volta do loop com o
+// tempo que passou (ms).
+export fn tick(ms: int) {
+    // rust
+}
+
+// O estado do toque (de mcu.touch()): down = tocado, x/y em pixels.
+export fn pointer(down: bool, x: int, y: int) {
+    // rust
+}
+
+// Remove todos os widgets.
+export fn clear() {
+    // rust
+}
+
+// Fundo da tela (cor 0xRRGGBB).
+export fn background(rgb: int) {
+    // rust
+}
+
+// Um texto; devolve o id (para setText).
+export fn label(x: int, y: int, text: str): int {
+    // rust
+    return 0
+}
+
+// Um botão; devolve o id (clicked(id) diz se foi tocado).
+export fn button(x: int, y: int, w: int, h: int, text: str): int {
+    // rust
+    return 0
+}
+
+// Um slider horizontal; value(id) lê.
+export fn slider(x: int, y: int, w: int, min: int, max: int, value: int): int {
+    // rust
+    return 0
+}
+
+// Um interruptor; checked(id) lê.
+export fn switch(x: int, y: int, on: bool): int {
+    // rust
+    return 0
+}
+
+// Uma barra de progresso (0..100); setValue(id, v) move.
+export fn bar(x: int, y: int, w: int, h: int, value: int): int {
+    // rust
+    return 0
+}
+
+export fn setText(id: int, text: str) {
+    // rust
+}
+
+export fn setValue(id: int, v: int) {
+    // rust
+}
+
+export fn value(id: int): int {
+    // rust
+    return 0
+}
+
+export fn checked(id: int): bool {
+    // rust
+    return false
+}
+
+// true uma vez por clique no botão `id`.
+export fn clicked(id: int): bool {
+    // rust
+    return false
+}
+
+// Atalho em Fogu (não é stub): o laço de uma volta — toque + tick.
+export fn poll(t: touch, ms: int) {
+    pointer(t.touched(), t.x(), t.y())
+    tick(ms)
+}

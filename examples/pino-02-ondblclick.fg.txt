@@ -1,0 +1,35 @@
+// Pino 2 — onClick + onDblClick: clique troca a cor, duplo clique apaga.
+//
+//   button.onDblClick(h, { window: 350ms })  dois cliques dentro da janela
+// Com um duplo clique o onClick também roda nos dois cliques; aqui o duplo
+// clique "desfaz" e apaga o LED.
+import mcu from "mcu"
+
+const red = mcu.pin("GPIO4").output()
+const green = mcu.pin("GPIO16").output()
+const blue = mcu.pin("GPIO17").output()
+const button = mcu.button()
+let color = 0                       // 0 apagado, 1 vermelho, 2 verde, 3 azul
+
+fn show(c: int) {
+    red.write(c != 1)               // ativo em nível baixo
+    green.write(c != 2)
+    blue.write(c != 3)
+}
+
+button.onClick(() => {
+    color = color % 3 + 1
+    show(color)
+    print(`clique: cor ${color}`)
+})
+button.onDblClick(() => {
+    color = 0
+    show(color)
+    print("duplo clique: apagado")
+}, { window: 350ms })
+
+show(0)
+print("clique: troca a cor · duplo clique: apaga")
+loop {
+    mcu.delay(20ms)
+}

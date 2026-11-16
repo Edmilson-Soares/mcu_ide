@@ -1,0 +1,181 @@
+/* HeroUI v3 (já inclui Tailwind v4 e tw-animate) + utilitários do shadcn. */
+@import "@heroui/styles";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Tokens do shadcn que o HeroUI não define (accent/border/background são compartilhados). */
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-editor: var(--editor);
+  --color-panel: var(--panel);
+  --color-activity: var(--activity);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+/* Tema escuro da IDE (fora de camadas: vence os temas do HeroUI). */
+:root,
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --radius: 0.5rem;
+
+  --background: oklch(0.205 0.006 265);
+  --foreground: oklch(0.93 0.005 265);
+  --editor: oklch(0.18 0.006 265);
+  --panel: oklch(0.225 0.006 265);
+  --activity: oklch(0.165 0.006 265);
+
+  --surface: oklch(0.245 0.006 265);
+  --surface-foreground: var(--foreground);
+  --surface-secondary: oklch(0.27 0.006 265);
+  --surface-tertiary: oklch(0.3 0.006 265);
+  --overlay: oklch(0.25 0.006 265);
+  --overlay-foreground: var(--foreground);
+
+  /* HeroUI: --muted é cor de texto secundário */
+  --muted: oklch(0.68 0.01 265);
+  --muted-foreground: oklch(0.68 0.01 265);
+
+  /* cor de destaque: laranja "fogo" */
+  --accent: oklch(0.7 0.18 45);
+  --accent-foreground: oklch(0.18 0.01 45);
+  --accent-soft: oklch(0.7 0.18 45 / 16%);
+  --accent-soft-foreground: oklch(0.82 0.13 50);
+  --focus: oklch(0.7 0.18 45);
+  --link: oklch(0.78 0.13 50);
+
+  --default: oklch(0.28 0.006 265);
+  --default-foreground: var(--foreground);
+  --field-background: oklch(0.255 0.006 265);
+  --field-foreground: var(--foreground);
+  --field-placeholder: oklch(0.6 0.01 265);
+  --field-border: oklch(1 0 0 / 9%);
+
+  --success: oklch(0.72 0.17 150);
+  --warning: oklch(0.8 0.15 85);
+  --danger: oklch(0.65 0.2 25);
+
+  --border: oklch(1 0 0 / 9%);
+  --separator: oklch(1 0 0 / 8%);
+
+  /* shadcn */
+  --card: var(--surface);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.24 0.006 265);
+  --popover-foreground: var(--foreground);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-foreground);
+  --secondary: oklch(0.29 0.006 265);
+  --secondary-foreground: var(--foreground);
+  --destructive: var(--danger);
+  --input: oklch(1 0 0 / 12%);
+  --ring: oklch(0.7 0.18 45 / 60%);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  user-select: none;
+}
+
+* {
+  border-color: var(--border);
+}
+
+/* CodeMirror */
+.cm-editor {
+  height: 100%;
+  background: var(--editor);
+  font-size: var(--editor-font, 14px);
+}
+.cm-editor.cm-focused {
+  outline: none;
+}
+.cm-scroller {
+  font-family: var(--font-mono);
+  line-height: 1.55;
+}
+.cm-gutters {
+  background: var(--editor) !important;
+  border-right: 1px solid var(--border) !important;
+  color: oklch(0.5 0.01 265) !important;
+}
+.cm-activeLine,
+.cm-activeLineGutter {
+  background: oklch(1 0 0 / 3.5%) !important;
+}
+.cm-tooltip {
+  background: var(--popover) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 6px;
+}
+.cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--accent-soft) !important;
+  color: var(--foreground) !important;
+}
+.cm-completionDetail {
+  color: var(--muted);
+  font-style: normal !important;
+  margin-left: 0.75em;
+}
+.cm-panels {
+  background: var(--panel) !important;
+  color: var(--foreground) !important;
+}
+.cm-lintRange-error {
+  background-image: none !important;
+  text-decoration: underline wavy var(--danger);
+  text-underline-offset: 3px;
+}
+
+/* terminais (saída e monitor serial) */
+.terminal {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: oklch(1 0 0 / 10%);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

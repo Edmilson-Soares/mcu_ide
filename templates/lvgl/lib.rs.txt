@@ -1,0 +1,266 @@
+// LVGL 9 para o firmware Fogu (lib Rust da IDE), pelas bindings `lvgl-rust-sys`.
+//
+// Este arquivo vira o módulo `lvgl` da crate do firmware. Cada `pub fn` aqui
+// responde a um stub `export fn` de lvgl.fg (camelCase lá, snake_case aqui):
+// a IDE troca o corpo da função gerada pela chamada a esta. Tipos: int → i32,
+// bool → bool, str → crate::rt::Str.
+//
+// O desenho vai para o display do runtime (crate::rt::disp(), o mipidsi do
+// mcu.display()) no callback de flush; o toque chega de lvgl.pointer(...), que
+// o programa Fogu chama a cada volta com mcu.touch().
+#![allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code, static_mut_refs)]
+
+use core::ffi::c_void;
+use core::ptr;
+
+use embedded_graphics::pixelcolor::raw::RawU16;
+use embedded_graphics::pixelcolor::Rgb565;
+use lvgl_rust_sys as lv;
+
+use crate::rt;
+
+/// Linhas do buffer parcial (320 px × 24 linhas × 2 B ≈ 15 KB).
+const BUF_LINES: usize = 24;
+const BUF_W: usize = 320;
+static mut BUF: [u16; BUF_W * BUF_LINES] = [0; BUF_W * BUF_LINES];
+
+/// Widgets criados (índice = id devolvido ao Fogu).
+const MAX_OBJS: usize = 32;
+static mut OBJS: [*mut lv::lv_obj_t; MAX_OBJS] = [ptr::null_mut(); MAX_OBJS];
+static mut NOBJS: usize = 0;
+static mut CLICKED: u32 = 0;
+static mut TOUCH: (bool, i32, i32) = (false, 0, 0);
+static mut TEXT: [u8; 256] = [0; 256];
+static mut READY: bool = false;
+
+/// Copia um Str do Fogu para um buffer com NUL (LVGL copia o texto ao usar).
+unsafe fn cstr(s: rt::Str) -> *const core::ffi::c_char {
+    let b = s.as_bytes();
+    let n = b.len().min(TEXT.len() - 1);
+    TEXT[..n].copy_from_slice(&b[..n]);
+    TEXT[n] = 0;
+    TEXT.as_ptr() as *const core::ffi::c_char
+}
+
+unsafe fn keep(obj: *mut lv::lv_obj_t) -> i32 {
+    if NOBJS >= MAX_OBJS {
+        return -1;
+    }
+    OBJS[NOBJS] = obj;
+    NOBJS += 1;
+    (NOBJS - 1) as i32
+}
+
+unsafe fn obj(id: i32) -> *mut lv::lv_obj_t {
+    if id < 0 || id as usize >= NOBJS {
+        return ptr::null_mut();
+    }
+    OBJS[id as usize]
+}
+
+unsafe extern "C" fn flush(disp: *mut lv::lv_display_t, area: *const lv::lv_area_t, px_map: *mut u8) {
+    let a = &*area;
+    let w = (a.x2 - a.x1 + 1) as usize;
+    let h = (a.y2 - a.y1 + 1) as usize;
+    let px = core::slice::from_raw_parts(px_map as *const u16, w * h);
+    let _ = rt::disp().set_pixels(a.x1 as u16, a.y1 as u16, a.x2 as u16, a.y2 as u16, px.iter().map(|p| Rgb565::from(RawU16::new(*p))));
+    lv::lv_display_flush_ready(disp);
+}
+
+unsafe extern "C" fn read_touch(_indev: *mut lv::lv_indev_t, data: *mut lv::lv_indev_data_t) {
+    let (down, x, y) = TOUCH;
+    (*data).point.x = x;
+    (*data).point.y = y;
+    (*data).state = if down { lv::lv_indev_state_t_LV_INDEV_STATE_PRESSED } else { lv::lv_indev_state_t_LV_INDEV_STATE_RELEASED };
+}
+
+unsafe extern "C" fn on_click(e: *mut lv::lv_event_t) {
+    let id = lv::lv_event_get_user_data(e) as usize;
+    if id < 32 {
+        CLICKED |= 1 << id;
+    }
+}
+
+/// lvgl.init(w, h): inicia o LVGL com o display do runtime (mcu.display() antes). Devolve 1.
+pub fn init(w: i32, h: i32) -> i32 {
+    unsafe {
+        if READY {
+            return 1;
+        }
+        lv::lv_init();
+        let disp = lv::lv_display_create(w, h);
+        lv::lv_display_set_color_format(disp, lv::lv_color_format_t_LV_COLOR_FORMAT_RGB565);
+        lv::lv_display_set_flush_cb(disp, Some(flush));
+        let bytes = (BUF_W.min(w as usize) * BUF_LINES * 2) as u32;
+        lv::lv_display_set_buffers(disp, BUF.as_mut_ptr() as *mut c_void, ptr::null_mut(), bytes, lv::lv_display_render_mode_t_LV_DISPLAY_RENDER_MODE_PARTIAL);
+        let indev = lv::lv_indev_create();
+        lv::lv_indev_set_type(indev, lv::lv_indev_type_t_LV_INDEV_TYPE_POINTER);
+        lv::lv_indev_set_read_cb(indev, Some(read_touch));
+        READY = true;
+    }
+    1
+}
+
+/// lvgl.tick(ms): avança o relógio do LVGL e roda os timers (desenha). Chame a cada volta do loop.
+pub fn tick(ms: i32) {
+    unsafe {
+        if !READY {
+            return;
+        }
+        lv::lv_tick_inc(ms.max(1) as u32);
+        lv::lv_timer_handler();
+    }
+}
+
+/// lvgl.pointer(down, x, y): o estado do toque (de mcu.touch()).
+pub fn pointer(down: bool, x: i32, y: i32) {
+    unsafe { TOUCH = (down, x, y) };
+}
+
+/// lvgl.clear(): remove todos os widgets da tela.
+pub fn clear() {
+    unsafe {
+        if READY {
+            lv::lv_obj_clean(lv::lv_screen_active());
+        }
+        NOBJS = 0;
+        CLICKED = 0;
+    }
+}
+
+/// lvgl.label(x, y, text) -> id
+pub fn label(x: i32, y: i32, text: rt::Str) -> i32 {
+    unsafe {
+        let o = lv::lv_label_create(lv::lv_screen_active());
+        lv::lv_label_set_text(o, cstr(text));
+        lv::lv_obj_set_pos(o, x, y);
+        keep(o)
+    }
+}
+
+/// lvgl.button(x, y, w, h, text) -> id (veja lvgl.clicked(id))
+pub fn button(x: i32, y: i32, w: i32, h: i32, text: rt::Str) -> i32 {
+    unsafe {
+        let b = lv::lv_button_create(lv::lv_screen_active());
+        lv::lv_obj_set_pos(b, x, y);
+        lv::lv_obj_set_size(b, w, h);
+        let l = lv::lv_label_create(b);
+        lv::lv_label_set_text(l, cstr(text));
+        lv::lv_obj_center(l);
+        let id = keep(b);
+        if id >= 0 {
+            lv::lv_obj_add_event_cb(b, Some(on_click), lv::lv_event_code_t_LV_EVENT_CLICKED, id as usize as *mut c_void);
+        }
+        id
+    }
+}
+
+/// lvgl.slider(x, y, w, min, max, value) -> id (lvgl.value(id) lê)
+pub fn slider(x: i32, y: i32, w: i32, min: i32, max: i32, value: i32) -> i32 {
+    unsafe {
+        let s = lv::lv_slider_create(lv::lv_screen_active());
+        lv::lv_obj_set_pos(s, x, y);
+        lv::lv_obj_set_width(s, w);
+        lv::lv_slider_set_range(s, min, max);
+        lv::lv_slider_set_value(s, value, false);
+        keep(s)
+    }
+}
+
+/// lvgl.switch(x, y, on) -> id (lvgl.checked(id) lê)
+pub fn switch(x: i32, y: i32, on: bool) -> i32 {
+    unsafe {
+        let s = lv::lv_switch_create(lv::lv_screen_active());
+        lv::lv_obj_set_pos(s, x, y);
+        if on {
+            lv::lv_obj_add_state(s, lv::lv_state_t_LV_STATE_CHECKED);
+        }
+        keep(s)
+    }
+}
+
+/// lvgl.bar(x, y, w, h, value) -> id (0..100; lvgl.setValue(id, v) move)
+pub fn bar(x: i32, y: i32, w: i32, h: i32, value: i32) -> i32 {
+    unsafe {
+        let b = lv::lv_bar_create(lv::lv_screen_active());
+        lv::lv_obj_set_pos(b, x, y);
+        lv::lv_obj_set_size(b, w, h);
+        lv::lv_bar_set_value(b, value, false);
+        keep(b)
+    }
+}
+
+/// lvgl.setText(id, text): o texto de um label ou botão.
+pub fn set_text(id: i32, text: rt::Str) {
+    unsafe {
+        let o = obj(id);
+        if o.is_null() {
+            return;
+        }
+        // num botão, o texto é o label filho
+        let target = if lv::lv_obj_get_child_count(o) > 0 { lv::lv_obj_get_child(o, 0) } else { o };
+        lv::lv_label_set_text(target, cstr(text));
+    }
+}
+
+/// lvgl.setValue(id, v): slider ou barra.
+pub fn set_value(id: i32, v: i32) {
+    unsafe {
+        let o = obj(id);
+        if o.is_null() {
+            return;
+        }
+        if lv::lv_obj_check_type(o, &lv::lv_slider_class) {
+            lv::lv_slider_set_value(o, v, false);
+        } else if lv::lv_obj_check_type(o, &lv::lv_bar_class) {
+            lv::lv_bar_set_value(o, v, false);
+        }
+    }
+}
+
+/// lvgl.value(id) -> o valor de um slider ou barra.
+pub fn value(id: i32) -> i32 {
+    unsafe {
+        let o = obj(id);
+        if o.is_null() {
+            return 0;
+        }
+        if lv::lv_obj_check_type(o, &lv::lv_slider_class) {
+            lv::lv_slider_get_value(o)
+        } else if lv::lv_obj_check_type(o, &lv::lv_bar_class) {
+            lv::lv_bar_get_value(o)
+        } else {
+            0
+        }
+    }
+}
+
+/// lvgl.checked(id) -> o estado de um switch.
+pub fn checked(id: i32) -> bool {
+    unsafe {
+        let o = obj(id);
+        !o.is_null() && lv::lv_obj_has_state(o, lv::lv_state_t_LV_STATE_CHECKED)
+    }
+}
+
+/// lvgl.clicked(id) -> true uma vez por clique no botão (e limpa).
+pub fn clicked(id: i32) -> bool {
+    unsafe {
+        if id < 0 || id >= 32 {
+            return false;
+        }
+        let bit = 1u32 << id;
+        let hit = CLICKED & bit != 0;
+        CLICKED &= !bit;
+        hit
+    }
+}
+
+/// lvgl.background(rgb): a cor de fundo da tela (0xRRGGBB).
+pub fn background(rgb: i32) {
+    unsafe {
+        if READY {
+            lv::lv_obj_set_style_bg_color(lv::lv_screen_active(), lv::lv_color_hex(rgb as u32), 0);
+        }
+    }
+}

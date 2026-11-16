@@ -1,0 +1,360 @@
+// Compilar, gravar e detectar a placa com `fogu mcu`, e a toolchain do ESP32.
+import desktop from "desktop"
+import fs from "fogu:fs"
+import path from "fogu:path"
+import instances from "./instances.fg"
+import jobs from "./jobs.fg"
+import settings from "./settings.fg"
+import workspace from "./workspace.fg"
+import libs from "./libs.fg"
+import json from "fogu:json"
+import process from "fogu:process"
+import { fogu, foguExe, isWindows, nativePath, parseJson, runProc, slash, toolDirs, workDir } from "./util.fg"
+// passo que liga as libs Rust à crate do firmware (roda com `fogu run`)
+import RUSTBUILD from "./rustbuild.fg.txt"
+
+// Pasta onde a IDE grava o código já com as libs embutidas e o firmware.
+fn buildDir() {
+    const root = workspace.current()
+    if root == nil {
+        return nil, error("abra uma pasta de projeto primeiro")
+    }
+    const dir = path.join(root, ".build")
+    fs.mkdir(dir)?
+    return slash(dir)
+}
+
+fn safeName(name: str) {
+    let n = path.basename(name ?? "main.fg")
+    if !n.ends_with(".fg") {
+        n += ".fg"
+    }
+    return n.replace(" ", "_")
+}
+
+// Grava o código empacotado (main + libs) que o compilador vai ler.
+fn writeSource(p) {
+    const dir = buildDir()?
+    const name = safeName(p?.name)
+    const file = slash(path.join(dir, name))
+    fs.writeText(file, p?.source ?? "")?
+    return { dir: dir, file: file, name: name }
+}
+
+// Ação: "build" | "flash" | "detect".
+fn action(p) {
+    if typeof(p) != "map" {
+        return nil, error("parâmetros inválidos")
+    }
+    const board = p.board ?? settings.get().board
+    const port = p.port ?? settings.get().port
+    const kind = p.action ?? "build"
+    settings.set({ board: board, port: port })?
+    const meta = { action: kind, board: board, port: port, name: p.name, map: p.map }
+    if kind == "flash" || kind == "detect" {
+        instances.ensureFree(port)?
+    }
+
+    if kind == "detect" {
+        const dir = workspace.current() ?? desktop.dataDir()
+        let args = ["mcu", "detect", "--board", board]
+        if port != nil && port != "" {
+            args.push("--port")
+            args.push(port)
+        }
+        return jobs.start(`Detectar placa (${port})`, "detect", dir, [jobs.fogu(args)], meta)
+    }
+
+    const src = writeSource(p)?
+    const rust = libs.rustLibs((p.libs ?? []).map((l) => l.path))
+    if len(rust) > 0 {
+        return rustAction(kind, src, board, port, rust, p.libs, meta)
+    }
+    if kind == "flash" {
+        let args = ["mcu", "flash", src.name, "--board", board]
+        if port != nil && port != "" {
+            args.push("--port")
+            args.push(port)
+        }
+        return jobs.start(`Gravar ${src.name} → ${board} (${port})`, "flash", src.dir, [jobs.fogu(args)], meta)
+    }
+    return jobs.start(`Compilar ${src.name} para ${board}`, "build", src.dir, [jobs.fogu(["mcu", "build", src.name, "--board", board])], meta)
+}
+
+// Cache do fogu-mcu (onde ficam as crates geradas e o target/ compartilhado).
+fn mcuCache() {
+    const env = process.env("FOGU_MCU_HOME")
+    if env != nil && env != "" { return slash(env) }
+    if isWindows {
+        const local = process.env("LOCALAPPDATA")
+        if local != nil { return slash(path.join(local, "fogu-mcu")) }
+    }
+    const xdg = process.env("XDG_CACHE_HOME")
+    if xdg != nil && xdg != "" { return slash(path.join(xdg, "fogu-mcu")) }
+    return slash(path.join(process.env("HOME") ?? ".", ".cache", "fogu-mcu"))
+}
+
+// Programa com libs Rust: 1) `fogu mcu build` gera a crate do firmware com os
+// stubs; 2) rustbuild.fg copia a crate, liga os stubs ao Rust das libs e
+// acrescenta as crates de lib.json; 3) o cargo compila; 4) `fogu mcu flash`
+// grava o ELF (ou `inspect` o confere, ao só compilar).
+fn rustAction(kind, src, board, port, rust, bundled, meta) {
+    const work = workDir("rust")
+    const out = slash(path.join(src.dir, "rust-firmware"))
+    let list = []
+    for r in rust {
+        let prefix = r.name
+        for b in bundled {
+            if slash(str(b.path)) == r.fg && b.prefix != nil { prefix = str(b.prefix).replace("__", "") }
+        }
+        list.push({ name: r.name, prefix: prefix, dir: r.dir, fg: r.fg })
+    }
+    const argsFile = slash(path.join(work, `rustbuild-${process.pid}.json`))
+    fs.writeText(argsFile, json.stringify({
+        cache: mcuCache(), board: board, out: out, libs: list,
+        toolDirs: toolDirs(), windows: isWindows, home: process.env("USERPROFILE") ?? process.env("HOME") ?? "",
+    }))?
+    const script = slash(path.join(work, "rustbuild.fg"))
+    fs.writeText(script, RUSTBUILD)?
+    let steps = [
+        jobs.fogu(["mcu", "build", src.name, "--board", board]),
+        jobs.fogu(["run", script, argsFile]),
+    ]
+    if isWindows {
+        steps.push(["cmd", ["/C", nativePath(path.join(out, "build.cmd"))]])
+    } else {
+        steps.push(["sh", [path.join(out, "build.sh")]])
+    }
+    const elf = path.join(out, "firmware.elf")
+    const names = rust.map((r) => r.name).join(", ")
+    if kind == "flash" {
+        let args = ["mcu", "flash", elf, "--board", board]
+        if port != nil && port != "" {
+            args.push("--port")
+            args.push(port)
+        }
+        steps.push(jobs.fogu(args))
+        return jobs.start(`Gravar ${src.name} + Rust (${names}) → ${board} (${port})`, "flash", src.dir, steps, meta)
+    }
+    steps.push(jobs.fogu(["mcu", "inspect", elf, "--board", board]))
+    return jobs.start(`Compilar ${src.name} + Rust (${names}) para ${board}`, "build", src.dir, steps, meta)
+}
+
+// Verificação rápida de sintaxe/tipos com `fogu check --json`.
+fn check(p) {
+    const src = writeSource(p)?
+    const r = fogu(["check", "--json", src.name], src.dir)?
+    const [data, err] = parseJson(r.stdout)
+    if err != nil {
+        return { ok: r.ok, diagnostics: [], raw: r.stdout + r.stderr }
+    }
+    return data
+}
+
+// O Rust que o compilador mcu gera (para curiosos e depuração).
+fn rust(p) {
+    const src = writeSource(p)?
+    const board = p?.board ?? settings.get().board
+    const r = fogu(["mcu", "rust", src.name, "--board", board], src.dir)?
+    if !r.ok {
+        return nil, error(r.stdout + r.stderr)
+    }
+    return r.stdout
+}
+
+fn has(exe: str, args) {
+    const [r, err] = runProc(exe, args)
+    return err == nil && r.ok
+}
+
+// Toolchains por família de chip (o que o fogu mcu exige de cada uma):
+//   ESP32 (Xtensa)  toolchain "esp" do espup + linker xtensa-esp32-elf-gcc
+//   ESP32-C3        alvo riscv32imc-unknown-none-elf
+//   STM32           alvos thumbv7em-none-eabihf (F4) e thumbv7m-none-eabi (F1)
+//   RP2040          alvo thumbv6m-none-eabi
+//   AVR             toolchain nightly com o componente rust-src (linka com rust-lld)
+const FAMILIES = [
+    { id: "esp32", label: "ESP32 (Xtensa)", boards: "esp32-2432s028 (CYD), esp32-2432s028-2usb, esp32-devkitc" },
+    { id: "esp32c3", label: "ESP32-C3 (RISC-V)", boards: "esp32c3-devkitm, esp32c3-supermini" },
+    { id: "stm32", label: "STM32 (ARM Cortex-M3/M4)", boards: "nucleo-f401re, nucleo-f411re, bluepill, blackpill-f401/f411" },
+    { id: "rp2040", label: "RP2040 (ARM Cortex-M0+)", boards: "pico" },
+    { id: "avr", label: "AVR (ATmega328P)", boards: "uno, nano, nano-old" },
+]
+
+const TARGETS = {
+    esp32c3: ["riscv32imc-unknown-none-elf"],
+    stm32: ["thumbv7em-none-eabihf", "thumbv7m-none-eabi"],
+    rp2040: ["thumbv6m-none-eabi"],
+}
+
+fn lines(exe: str, args) {
+    const [r, err] = runProc(exe, args)
+    if err != nil || !r.ok {
+        return []
+    }
+    return r.stdout.lines().map((l) => l.trim()).filter((l) => l != "")
+}
+
+fn startsAny(list, prefix: str) {
+    for l in list {
+        if l.starts_with(prefix) { return true }
+    }
+    return false
+}
+
+// Família de uma linha de `fogu mcu toolchain` pelo alvo Rust.
+fn familyOfTarget(target: str) {
+    const t = target.lower()
+    if t.contains("xtensa") { return "esp32" }
+    if t.contains("riscv") { return "esp32c3" }
+    if t.contains("thumbv7") { return "stm32" }
+    if t.contains("thumbv6") { return "rp2040" }
+    if t.contains("avr") { return "avr" }
+    return t
+}
+
+// `fogu mcu toolchain` (mcu 0.7.0+): uma linha por alvo —
+//   "ready     target thumbv6m-none-eabi                 pico"
+//   "missing   target avr-none (toolchain nightly)       uno, nano, nano-old"
+// -> [{ family, target, toolchain, ok, boards: [..] }], ou nil se o comando não existe.
+fn toolchainLines() {
+    const [r, err] = fogu(["mcu", "toolchain"])
+    if err != nil || !r.ok {
+        return nil
+    }
+    let out = []
+    for raw in r.stdout.lines() {
+        const line = raw.replace("\r", "").trim()
+        const i = line.index_of("target ")
+        if i < 0 { continue }
+        const status = line.slice(0, i).trim()
+        const rest = line.slice(i + len("target ")).trim()
+        const parts = rest.split(" ").filter((p) => p != "")
+        if len(parts) == 0 { continue }
+        const target = parts[0]
+        let tc = nil
+        let j = 1
+        if j < len(parts) && parts[j].starts_with("(toolchain") {
+            tc = parts[j + 1].replace(")", "")
+            j += 2
+        }
+        const boards = parts.slice(j).join(" ").split(",").map((b) => b.trim()).filter((b) => b != "")
+        out.push({ family: familyOfTarget(target), target: target, toolchain: tc, ok: status == "ready", boards: boards })
+    }
+    if len(out) == 0 {
+        return nil
+    }
+    return out
+}
+
+// Estado de cada família: { id, label, boards, ok, items: [{ name, ok }], commands: [str] }.
+// Com o mcu 0.7.0+ vem de `fogu mcu toolchain` (e `install` usa
+// `fogu mcu toolchain install <placa>`); senão, da detecção própria abaixo.
+export fn toolchain() {
+    const cargo = has("cargo", ["--version"])
+    const lines = toolchainLines()
+    if lines == nil {
+        return toolchainLegacy(cargo)
+    }
+    const espup = has("espup", ["--version"])
+    let families = []
+    for f in FAMILIES {
+        let items = []
+        let commands = []
+        let boards = []
+        for l in lines {
+            if l.family != f.id { continue }
+            let name = `alvo ${l.target}`
+            if l.toolchain != nil { name += ` (toolchain ${l.toolchain})` }
+            items.push({ name: name, ok: l.ok })
+            for b in l.boards { boards.push(b) }
+            if !l.ok && len(l.boards) > 0 { commands.push(`fogu mcu toolchain install ${l.boards[0]}`) }
+        }
+        if len(items) == 0 { continue }
+        if f.id == "esp32" { items.push({ name: "espup", ok: espup }) }
+        let label = f.boards
+        if len(boards) > 0 { label = boards.join(", ") }
+        families.push(f.merge({ boards: label, ok: cargo && len(commands) == 0, items: items, commands: commands }))
+    }
+    const esp = len(families.filter((f) => f.id == "esp32" && f.ok)) > 0
+    return { cargo: cargo, espup: espup, esp: esp, fogu: foguExe(), ready: cargo && esp, families: families, tool: true }
+}
+
+fn toolchainLegacy(cargo) {
+    const espup = has("espup", ["--version"])
+    const toolchains = lines("rustup", ["toolchain", "list"])
+    const targets = lines("rustup", ["target", "list", "--installed"])
+    const nightly = startsAny(toolchains, "nightly")
+    let nightlySrc = false
+    if nightly {
+        nightlySrc = lines("rustup", ["component", "list", "--toolchain", "nightly", "--installed"]).contains("rust-src")
+    }
+    let xtensaGcc = false
+    for d in toolDirs() {
+        if d.lower().contains("xtensa-esp-elf") { xtensaGcc = true }
+    }
+    const esp = startsAny(toolchains, "esp")
+
+    let families = []
+    for f in FAMILIES {
+        let items = []
+        let commands = []
+        if f.id == "esp32" {
+            items.push({ name: "espup", ok: espup })
+            items.push({ name: "toolchain esp (Rust Xtensa)", ok: esp })
+            items.push({ name: "linker xtensa-esp32-elf-gcc", ok: xtensaGcc })
+            if !espup { commands.push("cargo install espup --locked") }
+            if !esp || !xtensaGcc { commands.push("espup install --targets esp32") }
+        } else if f.id == "avr" {
+            items.push({ name: "toolchain nightly", ok: nightly })
+            items.push({ name: "rust-src (nightly)", ok: nightlySrc })
+            if !nightly || !nightlySrc { commands.push("rustup toolchain install nightly --component rust-src") }
+        } else {
+            for t in TARGETS[f.id] {
+                const ok = targets.contains(t)
+                items.push({ name: `alvo ${t}`, ok: ok })
+                if !ok { commands.push(`rustup target add ${t}`) }
+            }
+        }
+        families.push(f.merge({ ok: cargo && len(commands) == 0, items: items, commands: commands }))
+    }
+    // compatibilidade com a interface antiga: esp/ready dizem respeito ao ESP32
+    return { cargo: cargo, espup: espup, esp: esp && xtensaGcc, fogu: foguExe(), ready: cargo && esp && xtensaGcc, families: families }
+}
+
+// Instala o que falta de uma família (ou de todas, sem família).
+fn installToolchain(family) {
+    const t = toolchain()
+    if !t.cargo {
+        return nil, error("instale o Rust primeiro: https://rustup.rs")
+    }
+    let steps = []
+    let names = []
+    for f in t.families {
+        if (family != nil && f.id != family) || f.ok {
+            continue
+        }
+        names.push(f.label)
+        for c in f.commands {
+            const parts = c.split(" ")
+            if parts[0] == "fogu" {
+                // mcu 0.7.0+: o próprio fogu mcu instala o alvo/toolchain
+                steps.push(jobs.fogu(parts.slice(1)))
+            } else {
+                steps.push([parts[0], parts.slice(1)])
+            }
+        }
+    }
+    if len(steps) == 0 {
+        return nil, error("nada a instalar: a toolchain já está completa")
+    }
+    return jobs.start(`Instalar toolchain: ${names.join(", ")}`, "toolchain", desktop.dataDir(), steps, { family: family })
+}
+
+export fn register() {
+    desktop.command("mcu.run", fn(p) { return action(p) })
+    desktop.command("mcu.check", fn(p) { return check(p) })
+    desktop.command("mcu.rust", fn(p) { return rust(p) })
+    desktop.command("toolchain.status", fn() { return toolchain() })
+    desktop.command("toolchain.install", fn(p) { return installToolchain(p?.family) })
+}

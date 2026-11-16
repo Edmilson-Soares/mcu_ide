@@ -1,0 +1,36 @@
+// Teste sem janela de duas "janelas" disputando a mesma porta serial.
+//   fogu src/selftest_instances.fg dono COM6     (abre o monitor e fica com a porta)
+//   fogu src/selftest_instances.fg pede COM6     (pede a porta ao dono e abre)
+import desktop from "desktop"
+import time from "fogu:time"
+import instances from "./instances.fg"
+import monitor from "./monitor.fg"
+
+const role = Fogu.args[0] ?? "dono"
+const port = Fogu.args[1] ?? "COM6"
+instances.start()
+monitor.register()
+desktop.capture(fn(name, data) {
+    if name == "desktop:event" && data.name != "serial.data" {
+        print(`[${role}] evento`, data.name, data.data)
+    }
+})
+
+if role == "dono" {
+    print(`[dono] abriu:`, monitor.open({ port: port })?)
+    for _i in 0..12 {
+        time.delay(1s)
+        if !monitor.status().open {
+            print("[dono] soltou a porta a pedido")
+            break
+        }
+    }
+} else {
+    print("[pede] outras janelas:", instances.others())
+    const t0 = time.now()
+    const [s, err] = monitor.open({ port: port })
+    print(`[pede] abriu em ${time.now() - t0} ms:`, s, err)
+    time.delay(1500ms)
+    monitor.close()
+}
+instances.stop()

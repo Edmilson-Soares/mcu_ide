@@ -1,0 +1,201 @@
+// Utilitários compartilhados pelo backend da IDE.
+import desktop from "desktop"
+import fs from "fogu:fs"
+import json from "fogu:json"
+import path from "fogu:path"
+import process from "fogu:process"
+
+export const isWindows = process.os == "windows"
+
+// Caminho no formato do sistema (barras invertidas no Windows), para o cmd.
+export fn nativePath(p: str) {
+    if isWindows {
+        return slash(p).replace("/", "\\")
+    }
+    return p
+}
+
+// Caminho com barras normais (o que a interface usa), sem o prefixo \\?\.
+export fn slash(p: str) {
+    let s = p.replace("\\", "/")
+    if s.starts_with("//?/") {
+        s = s.slice(4)
+    }
+    return s
+}
+
+// O executável do Fogu: o do PATH ou o da instalação padrão.
+export fn foguExe() {
+    if isWindows {
+        const local = process.env("LOCALAPPDATA")
+        if local != nil {
+            const exe = path.join(local, "Fogu", "bin", "fogu.exe")
+            if fs.isFile(exe) {
+                return exe
+            }
+        }
+        return "fogu.exe"
+    }
+    const home = process.env("HOME") ?? ""
+    const exe = path.join(home, ".fogu", "bin", "fogu")
+    if fs.isFile(exe) {
+        return exe
+    }
+    return "fogu"
+}
+
+// Pasta de trabalho da IDE (logs, scripts temporários).
+export fn workDir(sub: str = "") {
+    const dir = slash(path.join(desktop.dataDir(), sub))
+    fs.mkdir(dir)
+    return dir
+}
+
+// Roda o Fogu e devolve { ok, code, stdout, stderr } (sem janela de console).
+export fn fogu(args, cwd = nil) {
+    return run(foguExe(), args, cwd)
+}
+
+// Aspas para uma linha de comando do cmd.exe / sh.
+export fn quote(a: str) {
+    if a == "" {
+        return `""`
+    }
+    if a.contains(" ") || a.contains("&") || a.contains("(") || a.contains(")") || a.contains("^") || a.contains("%") {
+        return `"${a}"`
+    }
+    return a
+}
+
+export fn commandLine(exe: str, args) {
+    let parts = [quote(nativePath(exe))]
+    for a in args {
+        parts.push(quote(str(a)))
+    }
+    return parts.join(" ")
+}
+
+export fn requireMap(p, what: str) {
+    if typeof(p) != "map" {
+        return nil, error(`${what}: parâmetros inválidos`)
+    }
+    return p
+}
+
+// Retornos explícitos (valor, erro): `const [v, err] = ...` desmontaria uma lista.
+export fn listDir(dir: str) {
+    const names = fs.list(dir)?
+    return names, nil
+}
+
+export fn readText(file: str) {
+    const text = fs.readText(file)?
+    return text, nil
+}
+
+export fn parseJson(text: str) {
+    const value = json.parse(text)?
+    return value, nil
+}
+
+export fn runProc(exe: str, args, opts = {}) {
+    const r = run(exe, args, opts?.cwd)?
+    return r, nil
+}
+
+// ---------- processos sem janela de console ----------
+//
+// A IDE é um app gráfico: no Windows, cada programa de console chamado por ela
+// (cmd, fogu.exe, rustup…) abriria uma janela de terminal por cima da IDE.
+// Por isso, dentro da janela, os comandos rodam por um .cmd lançado pelo
+// wscript.exe (que não tem console) com a janela oculta; a saída vai para
+// arquivos que lemos depois.
+
+const VBS = [
+    "' lança um .cmd com a janela oculta e devolve o código de saída",
+    "Set sh = CreateObject(\"WScript.Shell\")",
+    "code = sh.Run(\"cmd /C \"\"\" & WScript.Arguments(0) & \"\"\"\", 0, True)",
+    "WScript.Quit code",
+    "",
+].join("\r\n")
+
+const hiddenState = { n: 0 }
+
+// Pastas das toolchains que o fogu mcu precisa no PATH. O espup grava o PATH
+// do usuário, mas só para programas abertos depois; e a versão 0.19 instala
+// o GCC Xtensa em esp/xtensa-esp-elf/bin, que o fogu-mcu não procura sozinho.
+export fn toolDirs() {
+    const home = process.env("USERPROFILE") ?? process.env("HOME") ?? ""
+    let out = []
+    for d in [
+        path.join(home, ".rustup", "toolchains", "esp", "xtensa-esp-elf", "bin"),
+        path.join(home, ".rustup", "toolchains", "esp", "xtensa-esp32-elf-clang", "esp-clang", "bin"),
+        path.join(home, ".cargo", "bin"),
+    ] {
+        if fs.isDir(d) {
+            out.push(nativePath(d))
+        }
+    }
+    return out
+}
+
+// Linhas de .cmd que preparam o ambiente das ferramentas.
+export fn envLines() {
+    let body = "set NO_COLOR=1\r\n"
+    const dirs = toolDirs()
+    if len(dirs) > 0 {
+        body += `set "PATH=${dirs.join(";")};%PATH%"\r\n`
+    }
+    return body
+}
+
+fn useHidden() {
+    return isWindows && desktop.embedded
+}
+
+fn launcher() {
+    const file = path.join(workDir("run"), "hidden.vbs")
+    if !fs.exists(file) {
+        fs.writeText(file, VBS)?
+    }
+    return nativePath(file)
+}
+
+// Roda um .cmd já escrito (que faz os próprios redirecionamentos), sem janela.
+// Devolve o código de saída.
+export fn runScriptHidden(cmdFile: str) {
+    if !useHidden() {
+        const r = process.run("cmd", ["/C", nativePath(cmdFile)])?
+        return r.code, nil
+    }
+    const r = process.run("wscript.exe", ["//B", "//Nologo", launcher()?, nativePath(cmdFile)])?
+    return r.code, nil
+}
+
+// Como process.run, mas sem janela de console na IDE: { ok, code, stdout, stderr }.
+export fn run(exe: str, args, cwd = nil) {
+    if !useHidden() {
+        const opts = {}
+        if cwd != nil { opts.cwd = cwd }
+        return process.run(exe, args, opts)
+    }
+    hiddenState.n += 1
+    const dir = workDir("run")
+    const base = path.join(dir, `${process.pid}-${hiddenState.n}`)
+    const out = nativePath(base + ".out")
+    const errf = nativePath(base + ".err")
+    const cmdFile = base + ".cmd"
+    let body = "@echo off\r\nchcp 65001 >nul\r\n" + envLines()
+    if cwd != nil {
+        body += `cd /d "${nativePath(cwd)}"\r\n`
+    }
+    body += `${commandLine(exe, args)} > "${out}" 2> "${errf}"\r\nexit /b %ERRORLEVEL%\r\n`
+    fs.writeText(cmdFile, body)?
+    const code = runScriptHidden(cmdFile)?
+    const [stdout, _a] = readText(out)
+    const [stderr, _b] = readText(errf)
+    fs.remove(cmdFile)
+    fs.remove(out)
+    fs.remove(errf)
+    return { ok: code == 0, code: code, stdout: stdout ?? "", stderr: stderr ?? "" }
+}

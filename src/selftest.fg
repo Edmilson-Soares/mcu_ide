@@ -1,0 +1,22 @@
+// Teste sem janela: fogu src/selftest.fg
+import desktop from "desktop"
+import time from "fogu:time"
+import boards from "./boards.fg"
+import jobs from "./jobs.fg"
+import monitor from "./monitor.fg"
+
+const ex = boards.examples()?
+print("exemplos:", len(ex), ex[16].name, ex[16].cyd)
+desktop.capture(fn(name, data) {
+    if name == "job.log" { print("LOG>", data.text.trim()) }
+    else if name == "serial.data" { print("SERIAL>", data.trim()) }
+    else { print("EVENT", name, data) }
+})
+const _id = jobs.start("teste", "build", ".", [jobs.fogu(["mcu", "ports"])], nil)
+time.delay(2500ms)
+const [st, err] = monitor.open({ port: "COM5", baud: 115200 })
+print("monitor:", st, err)
+monitor.resetBoard()
+time.delay(2500ms)
+monitor.close()
+desktop.capture(nil)

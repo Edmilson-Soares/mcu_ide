@@ -1,0 +1,43 @@
+// Pino 4 — onPress / onRelease: mede quanto tempo o botão ficou pressionado.
+//
+//   pin.onPress(h)    pressionou (debounce de 30 ms, pull-up automático)
+//   pin.onRelease(h)  soltou
+// Toque curto (< 600 ms) pisca o LED verde; toque longo acende o azul.
+import mcu from "mcu"
+
+const green = mcu.pin("GPIO16").output()
+const blue = mcu.pin("GPIO17").output()
+const button = mcu.button()
+let pressedAt = 0
+let holding = false
+
+green.high()
+blue.high()
+
+button.onPress(() => {
+    pressedAt = mcu.millis()
+    holding = true
+})
+
+button.onRelease(() => {
+    holding = false
+    const ms = mcu.millis() - pressedAt
+    if ms < 600 {
+        print(`toque curto (${ms} ms)`)
+        green.low()
+        mcu.delay(120ms)
+        green.high()
+    } else {
+        print(`toque longo (${ms} ms)`)
+        blue.write(!blue.read())    // alterna o azul
+    }
+})
+
+print("toque curto ou segure o BOOT")
+loop {
+    if holding && mcu.millis() - pressedAt >= 600 {
+        print("... segurando")
+        holding = false             // avisa só uma vez por toque
+    }
+    mcu.delay(20ms)
+}

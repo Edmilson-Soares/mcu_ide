@@ -1,0 +1,62 @@
+/* lv_conf.h — configuração do LVGL 9 para o firmware Fogu (CYD, ESP32).
+ * Só o que muda dos padrões; o resto vem de lv_conf_internal.h. */
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+#define LV_COLOR_DEPTH 16
+
+/* memória do LVGL: alocador interno, 48 KB (a CYD tem ~300 KB de RAM) */
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_STRING LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
+#define LV_MEM_SIZE (48U * 1024U)
+
+#define LV_USE_OS LV_OS_NONE
+#define LV_DEF_REFR_PERIOD 33
+#define LV_DPI_DEF 130
+
+#define LV_USE_LOG 0
+#define LV_USE_ASSERT_NULL 0
+#define LV_USE_ASSERT_MALLOC 0
+#define LV_USE_ASSERT_STYLE 0
+
+/* fontes */
+#define LV_FONT_MONTSERRAT_14 1
+#define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_DEFAULT &lv_font_montserrat_14
+
+/* sem SO nem arquivos: desliga o que não se usa num microcontrolador */
+#define LV_USE_FS_STDIO 0
+#define LV_USE_FS_POSIX 0
+#define LV_USE_FS_WIN32 0
+#define LV_USE_PNG 0
+#define LV_USE_LODEPNG 0
+#define LV_USE_LIBPNG 0
+#define LV_USE_BMP 0
+#define LV_USE_TJPGD 0
+#define LV_USE_LIBJPEG_TURBO 0
+#define LV_USE_GIF 0
+#define LV_USE_QRCODE 0
+#define LV_USE_BARCODE 0
+#define LV_USE_FREETYPE 0
+#define LV_USE_TINY_TTF 0
+#define LV_USE_RLOTTIE 0
+#define LV_USE_THORVG_INTERNAL 0
+#define LV_USE_THORVG_EXTERNAL 0
+#define LV_USE_VECTOR_GRAPHIC 0
+#define LV_USE_FFMPEG 0
+#define LV_USE_SNAPSHOT 0
+#define LV_USE_SYSMON 0
+#define LV_USE_PROFILER 0
+#define LV_USE_MONKEY 0
+#define LV_USE_GRIDNAV 0
+#define LV_USE_FRAGMENT 0
+#define LV_USE_IMGFONT 0
+#define LV_USE_OBSERVER 0
+#define LV_USE_IME_PINYIN 0
+#define LV_USE_FILE_EXPLORER 0
+#define LV_USE_DEMO_WIDGETS 0
+#define LV_USE_DEMO_BENCHMARK 0
+#define LV_BUILD_EXAMPLES 0
+
+#endif /* LV_CONF_H */

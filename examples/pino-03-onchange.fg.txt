@@ -1,0 +1,28 @@
+// Pino 3 — onChange: qualquer mudança de nível, com interrupção ou amostrado.
+//
+//   pin.onChange(h, { interrupt: true, debounce: 5ms })   pela interrupção
+//   pin.onChange(h, { interrupt: false })                 amostrado a cada delay
+// Ligue um fio/chave do GPIO27 (conector CN1) ao GND. O BOOT é vigiado sem
+// interrupção (qualquer pino serve, nenhuma linha de interrupção é usada).
+import mcu from "mcu"
+
+const led = mcu.led().output()
+const wire = mcu.pin("GPIO27").inputPullUp()
+const button = mcu.button()
+let changes = 0
+
+wire.onChange(() => {
+    changes += 1
+    const closed = !wire.read()     // pull-up: fechado = nível baixo
+    led.write(!closed)              // fechado = LED aceso
+    if closed { print(`GPIO27 mudou (${changes}): fechado`) } else { print(`GPIO27 mudou (${changes}): aberto`) }
+}, { debounce: 5ms })
+
+button.onChange(() => {
+    if button.read() { print("BOOT solto") } else { print("BOOT pressionado") }
+}, { interrupt: false, debounce: true })
+
+print("feche o GPIO27 ao GND, ou pressione o BOOT")
+loop {
+    mcu.delay(10ms)
+}

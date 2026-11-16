@@ -1,0 +1,76 @@
+// Configurações do usuário, salvas em desktop.dataDir()/settings.json.
+import desktop from "desktop"
+import fs from "fogu:fs"
+import json from "fogu:json"
+import path from "fogu:path"
+import { parseJson, readText } from "./util.fg"
+
+export const DEFAULT_BOARD = "esp32-2432s028"
+export const DEFAULT_PORT = "COM5"
+
+const defaults = {
+    workspace: nil,
+    recent: [],
+    board: DEFAULT_BOARD,
+    port: DEFAULT_PORT,
+    baud: 115200,
+    fontSize: 14,
+    autoMonitor: true,
+    openFiles: [],
+    activeFile: nil,
+}
+
+fn file() {
+    return path.join(desktop.dataDir(), "settings.json")
+}
+
+fn load() {
+    const [text, err] = readText(file())
+    if err != nil {
+        return defaults.merge({})
+    }
+    const [data, perr] = parseJson(text)
+    if perr != nil || typeof(data) != "map" {
+        return defaults.merge({})
+    }
+    return defaults.merge(data)
+}
+
+let current = load()
+
+export fn get() {
+    return current
+}
+
+export fn set(changes) {
+    if typeof(changes) != "map" {
+        return nil, error("configurações: esperado um mapa")
+    }
+    current = current.merge(changes)
+    // outras janelas usam o mesmo arquivo: relê e grava só o que mudou aqui
+    fs.mkdir(desktop.dataDir())
+    const [text, err] = readText(file())
+    let disk = defaults.merge({})
+    if err == nil {
+        const [data, perr] = parseJson(text)
+        if perr == nil && typeof(data) == "map" { disk = disk.merge(data) }
+    }
+    fs.writeText(file(), json.stringify(disk.merge(changes)))?
+    return current
+}
+
+// Guarda a pasta aberta no topo da lista de recentes (até 8).
+export fn rememberWorkspace(dir: str) {
+    let recent = [dir]
+    for r in current.recent ?? [] {
+        if r != dir && len(recent) < 8 {
+            recent.push(r)
+        }
+    }
+    return set({ workspace: dir, recent: recent })
+}
+
+export fn register() {
+    desktop.command("settings.get", fn() { return current })
+    desktop.command("settings.set", fn(p) { return set(p) })
+}

@@ -1,0 +1,104 @@
+// Monitor serial com a lib `hardware` (hardware/serial): lê a placa numa task
+// `fg` e envia o texto à página (evento "serial.data").
+import desktop from "desktop"
+import serial from "hardware/serial"
+import instances from "./instances.fg"
+import time from "fogu:time"
+
+const st = { port: nil, name: nil, baud: 115200, reading: false, gen: 0 }
+
+export fn status() {
+    return { open: st.port != nil, port: st.name, baud: st.baud }
+}
+
+fn announce() {
+    desktop.emit("serial.status", status())
+}
+
+export fn close() {
+    st.gen += 1
+    if st.port != nil {
+        st.port.close()
+        st.port = nil
+    }
+    st.reading = false
+    instances.update({ serialPort: nil })
+    announce()
+    return status()
+}
+
+fn readChunk() {
+    const t = st.port.readText(4096, 100ms)?
+    if typeof(t) != "str" {
+        return "", nil
+    }
+    return t, nil
+}
+
+fn reader(gen: int) {
+    st.reading = true
+    loop {
+        if gen != st.gen || st.port == nil {
+            break
+        }
+        const [text, err] = readChunk()
+        if err != nil {
+            desktop.emit("serial.error", err.message)
+            close()
+            break
+        }
+        if len(text) > 0 {
+            desktop.emit("serial.data", text)
+        } else {
+            time.delay(10ms)
+        }
+    }
+}
+
+export fn open(p) {
+    const name = p?.port ?? "COM5"
+    const baud = p?.baud ?? 115200
+    close()
+    instances.ensureFree(name)?
+    const port = serial.open(name, { baud: baud, timeout: 100ms })?
+    st.port = port
+    st.name = name
+    st.baud = baud
+    instances.update({ serialPort: name })
+    const gen = st.gen
+    fg reader(gen)
+    announce()
+    return status()
+}
+
+export fn send(text) {
+    if st.port == nil {
+        return nil, error("monitor serial fechado")
+    }
+    return st.port.write(str(text ?? ""))
+}
+
+// Reinicia o ESP32 pelo DTR/RTS do conversor USB-serial (EN ← RTS).
+export fn resetBoard() {
+    if st.port == nil {
+        return nil, error("abra o monitor serial para reiniciar a placa")
+    }
+    st.port.setDtr(false)
+    st.port.setRts(true)
+    time.delay(120ms)
+    st.port.setRts(false)
+    return true
+}
+
+export fn register() {
+    // outra janela pediu esta porta (para gravar ou abrir o monitor dela)
+    instances.onRelease(fn(port) {
+        close()
+        desktop.emit("serial.released", port)
+    })
+    desktop.command("serial.open", fn(p) { return open(p) })
+    desktop.command("serial.close", fn() { return close() })
+    desktop.command("serial.send", fn(t) { return send(t) })
+    desktop.command("serial.status", fn() { return status() })
+    desktop.command("serial.reset", fn() { return resetBoard() })
+}

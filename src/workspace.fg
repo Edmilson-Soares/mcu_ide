@@ -1,0 +1,233 @@
+// Pasta de trabalho (projeto) e arquivos: a IDE é baseada em arquivos do disco.
+import desktop from "desktop"
+import fs from "fogu:fs"
+import path from "fogu:path"
+import instances from "./instances.fg"
+import settings from "./settings.fg"
+import { listDir, slash } from "./util.fg"
+
+const SKIP = [".git", "node_modules", ".build", "target", "fogu_modules", ".desktop-data", "dist"]
+const MAX_ENTRIES = 4000
+
+let root = nil
+
+export fn current() {
+    return root
+}
+
+fn kind(name: str) {
+    if name.ends_with(".fg") { return "fogu" }
+    if name.ends_with(".json") { return "json" }
+    if name.ends_with(".md") { return "markdown" }
+    return "file"
+}
+
+// Árvore da pasta: [{ name, path, dir, children? }], pastas primeiro.
+fn walk(dir: str, depth: int, counter) {
+    const [names, err] = listDir(dir)
+    if err != nil {
+        return []
+    }
+    let dirs = []
+    let files = []
+    for name in names {
+        if counter.n >= MAX_ENTRIES {
+            break
+        }
+        if SKIP.contains(name) {
+            continue
+        }
+        const full = slash(path.join(dir, name))
+        counter.n += 1
+        if fs.isDir(full) {
+            let children = []
+            if depth < 8 {
+                children = walk(full, depth + 1, counter)
+            }
+            dirs.push({ name: name, path: full, dir: true, children: children })
+        } else {
+            files.push({ name: name, path: full, dir: false, kind: kind(name) })
+        }
+    }
+    for f in files {
+        dirs.push(f)
+    }
+    return dirs
+}
+
+export fn tree() {
+    if root == nil {
+        return nil
+    }
+    return { root: root, name: path.basename(root), children: walk(root, 0, { n: 0 }) }
+}
+
+const BLINK = [
+    "// Pisca o LED RGB da ESP32-2432S028 (CYD) e escreve no console.",
+    "import mcu from \"mcu\"",
+    "",
+    "const led = mcu.led().output()   // vermelho, GPIO4 (ativo em nível baixo)",
+    "let n = 0",
+    "loop {",
+    "    led.toggle()",
+    "    n += 1",
+    "    print(`tick ${n}`)",
+    "    mcu.delay(500ms)",
+    "}",
+    "",
+].join("\n")
+
+// Cria a estrutura mínima de um projeto MCU numa pasta vazia.
+fn scaffold(dir: str) {
+    const main = path.join(dir, "main.fg")
+    const [names, _e] = listDir(dir)
+    if !fs.exists(main) && names != nil && len(names) == 0 {
+        fs.writeText(main, BLINK)?
+        fs.mkdir(path.join(dir, "libs"))?
+        fs.writeText(path.join(dir, "fogu.json"), `{
+  "name": "${path.basename(dir)}",
+  "version": "0.1.0",
+  "entry": "main.fg",
+  "mcu": { "board": "${settings.DEFAULT_BOARD}" },
+  "dependencies": {}
+}
+`)?
+    }
+    return nil
+}
+
+export fn open(dir: str) {
+    if !fs.isDir(dir) {
+        return nil, error(`pasta não encontrada: ${dir}`)
+    }
+    root = slash(dir)
+    scaffold(root)?
+    instances.update({ workspace: root })
+    settings.rememberWorkspace(root)?
+    const t = tree()
+    desktop.emit("workspace", t)
+    return t
+}
+
+// Um caminho tem de estar dentro da pasta aberta ou das libs globais.
+fn inside(p: str, extra) {
+    const n = slash(path.normalize(p)).lower()
+    let roots = []
+    if root != nil { roots.push(root) }
+    for e in extra ?? [] { roots.push(e) }
+    for r in roots {
+        const rr = slash(path.normalize(r)).lower()
+        if n == rr || n.starts_with(rr + "/") {
+            return true
+        }
+    }
+    return false
+}
+
+let extraRoots = []
+
+export fn allowRoot(dir: str) {
+    if !extraRoots.contains(dir) {
+        extraRoots.push(dir)
+    }
+}
+
+fn guard(p) {
+    if typeof(p) != "str" || p == "" {
+        return nil, error("caminho inválido")
+    }
+    if !inside(p, extraRoots) {
+        return nil, error(`fora da pasta do projeto: ${p}`)
+    }
+    return p
+}
+
+fn refresh() {
+    if root != nil {
+        desktop.emit("workspace", tree())
+    }
+}
+
+export fn register() {
+    desktop.command("workspace.pick", fn() {
+        const dir = desktop.dialog.open({ title: "Abrir pasta do projeto", folder: true })?
+        if dir == nil {
+            return nil
+        }
+        return open(dir)
+    })
+
+    desktop.command("workspace.create", fn() {
+        const dir = desktop.dialog.open({ title: "Escolha (ou crie) uma pasta vazia para o novo projeto", folder: true })?
+        if dir == nil {
+            return nil
+        }
+        return open(dir)
+    })
+
+    desktop.command("workspace.open", fn(dir) { return open(str(dir)) })
+    desktop.command("workspace.tree", fn() { return tree() })
+
+    desktop.command("fs.read", fn(p) {
+        guard(p)?
+        const text = fs.readText(p)?
+        return { path: slash(p), name: path.basename(p), text: text }
+    })
+
+    desktop.command("fs.write", fn(p) {
+        guard(p?.path)?
+        fs.writeText(p.path, p.text ?? "")?
+        return { path: slash(p.path), saved: true }
+    })
+
+    desktop.command("fs.create", fn(p) {
+        const target = slash(path.join(p?.dir ?? root, p?.name ?? ""))
+        guard(target)?
+        if fs.exists(target) {
+            return nil, error(`já existe: ${p.name}`)
+        }
+        if p?.folder == true {
+            fs.mkdir(target)?
+        } else {
+            fs.mkdir(path.dirname(target))?
+            fs.writeText(target, p?.text ?? "")?
+        }
+        refresh()
+        return { path: target }
+    })
+
+    desktop.command("fs.rename", fn(p) {
+        guard(p?.from)?
+        const to = slash(path.join(path.dirname(p.from), p?.name ?? ""))
+        guard(to)?
+        if fs.exists(to) {
+            return nil, error(`já existe: ${p.name}`)
+        }
+        fs.move(p.from, to)?
+        refresh()
+        return { path: to }
+    })
+
+    desktop.command("fs.delete", fn(p) {
+        guard(p)?
+        const ok = desktop.dialog.confirm(`Excluir "${path.basename(p)}"?`, { title: "Excluir", kind: "warning", ok: "Excluir", cancel: "Cancelar" })?
+        if !ok {
+            return false
+        }
+        if fs.isDir(p) {
+            fs.removeAll(p)?
+        } else {
+            fs.remove(p)?
+        }
+        refresh()
+        return true
+    })
+
+    // Reabre a última pasta usada.
+    const last = settings.get().workspace
+    // não reabre um projeto que já está aberto em outra janela
+    if last != nil && fs.isDir(last) && !instances.workspaceOpenElsewhere(last) {
+        root = last
+        instances.update({ workspace: root })
+    }
+}

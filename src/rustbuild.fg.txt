@@ -1,0 +1,289 @@
+// rustbuild.fg — passo da IDE que monta a crate "firmware + libs Rust".
+// Roda como `fogu run rustbuild.fg args.json` depois de `fogu mcu build`
+// (que deixa a crate do programa no cache do fogu-mcu). Lê args.json:
+//   { cache, board, out, libs: [{ name, dir, fg }], toolDirs: [..], windows: bool }
+// e escreve em `out` a crate pronta e um build.cmd/build.sh para o cargo.
+import fs from "fogu:fs"
+import json from "fogu:json"
+import path from "fogu:path"
+import process from "fogu:process"
+
+fn slash(p) { return p.replace("\\", "/") }
+
+fn fail(msg) {
+    print(`rustbuild: ${msg}`)
+    return nil, error(msg)
+}
+
+// camelCase -> snake_case (setText -> set_text).
+fn snake(name) {
+    let out = ""
+    for ch in name {
+        if ch.upper() == ch && ch.lower() != ch {
+            out += "_" + ch.lower()
+        } else {
+            out += ch
+        }
+    }
+    return out
+}
+
+// Os stubs de um .fg: export fn NOME(...) cujo corpo começa com "// rust".
+fn stubs(fgText) {
+    const lines = fgText.lines()
+    let out = []
+    for i in 0..len(lines) {
+        const t = lines[i].trim()
+        if !t.starts_with("export fn ") { continue }
+        const rest = t.slice(len("export fn "))
+        const paren = rest.index_of("(")
+        if paren <= 0 { continue }
+        const name = rest.slice(0, paren).trim()
+        let j = i + 1
+        while j < len(lines) && lines[j].trim() == "" { j += 1 }
+        if j < len(lines) && lines[j].trim().starts_with("// rust") {
+            out.push(name)
+        }
+    }
+    return out
+}
+
+// Troca o corpo de `fn f_<prefix>__<name>(` em main.rs pela chamada ao Rust.
+fn replaceStub(mainRs, prefix, module, name) {
+    const head = `fn f_${prefix}__${name}(`
+    const at = mainRs.index_of(head)
+    if at < 0 { return mainRs, false }
+    const rel = mainRs.slice(at).index_of("{")
+    if rel < 0 { return mainRs, false }
+    const open = at + rel
+    const sig = mainRs.slice(at, open)
+    const p0 = sig.index_of("(")
+    const p1 = sig.index_of(")")
+    let args = []
+    for part in sig.slice(p0 + 1, p1).split(",") {
+        const a = part.trim()
+        if a == "" { continue }
+        const colon = a.index_of(":")
+        let nm = a
+        if colon > 0 { nm = a.slice(0, colon).trim() }
+        if nm.starts_with("mut ") { nm = nm.slice(4).trim() }
+        args.push(nm)
+    }
+    // o fim do corpo: chaves balanceadas a partir de `open`
+    let depth = 0
+    let i = open
+    let end = -1
+    while i < len(mainRs) {
+        const ch = mainRs.slice(i, i + 1)
+        if ch == "{" { depth += 1 }
+        if ch == "}" {
+            depth -= 1
+            if depth == 0 { end = i; break }
+        }
+        i += 1
+    }
+    if end < 0 { return mainRs, false }
+    const call = `{\n    ${prefix}::${snake(name)}(${args.join(", ")})\n}`
+    return mainRs.slice(0, open) + call + mainRs.slice(end + 1), true
+}
+
+fn tomlValue(v) {
+    if typeof(v) == "str" { return json.stringify(v) }
+    if typeof(v) == "map" {
+        let parts = []
+        for k, val in v {
+            parts.push(`${k} = ${tomlValue(val)}`)
+        }
+        return "{ " + parts.join(", ") + " }"
+    }
+    if typeof(v) == "list" {
+        return "[" + v.map((x) => tomlValue(x)).join(", ") + "]"
+    }
+    return str(v)
+}
+
+fn copyTree(src, dst) {
+    fs.mkdir(dst)?
+    for name in fs.list(src)? {
+        const a = path.join(src, name)
+        const b = path.join(dst, name)
+        if fs.isDir(a) { copyTree(a, b)? } else { fs.copy(a, b)? }
+    }
+    return nil
+}
+
+fn expand(text, vars) {
+    let s = text
+    for k, v in vars { s = s.replace("${" + k + "}", v) }
+    return s
+}
+
+fn main() {
+    if len(Fogu.args) < 1 { return fail("uso: fogu run rustbuild.fg args.json") }
+    const a = json.parse(fs.readText(Fogu.args[0])?)?
+    const cache = slash(a.cache)
+    const out = slash(a.out)
+    // a crate que o `fogu mcu build` acabou de escrever: a de main.rs mais novo
+    const projects = path.join(cache, "projects")
+    if !fs.isDir(projects) { return fail(`o cache do fogu-mcu não tem projetos (${projects}); compile o programa uma vez`) }
+    let skel = nil
+    let newest = 0
+    for variant in fs.list(projects)? {
+        const vdir = path.join(projects, variant)
+        if !fs.isDir(vdir) { continue }
+        for chip in fs.list(vdir)? {
+            const m = path.join(vdir, chip, "src", "main.rs")
+            if !fs.isFile(m) { continue }
+            const t = (fs.stat(m)?).modified
+            if t > newest { newest = t; skel = path.join(vdir, chip) }
+        }
+    }
+    if skel == nil { return fail(`nenhuma crate em ${projects}`) }
+    print(`crate do fogu-mcu: ${slash(skel)}`)
+
+    // 1. copia o esqueleto
+    fs.removeAll(out)
+    fs.mkdir(path.join(out, "src"))?
+    // todos os arquivos da raiz (Cargo.toml, build.rs, memory.x, btrom.x, rust-toolchain.toml...)
+    for f in fs.list(skel)? {
+        const p = path.join(skel, f)
+        if fs.isFile(p) { fs.copy(p, path.join(out, f))? }
+    }
+    if fs.isDir(path.join(skel, ".cargo")) { copyTree(path.join(skel, ".cargo"), path.join(out, ".cargo"))? }
+    for f in fs.list(path.join(skel, "src"))? {
+        if f.ends_with(".rs") { fs.copy(path.join(skel, "src", f), path.join(out, "src", f))? }
+    }
+
+    // 2. Cargo.toml: outro nome de pacote (o mesmo target/ do cache, sem conflito) + deps das libs
+    let cargo = fs.readText(path.join(out, "Cargo.toml"))?
+    cargo = cargo.replace("name = \"fogu-app\"", "name = \"fogu-app-rust\"")
+    let deps = ""
+    let envs = {}
+    for lib in a.libs {
+        const meta = json.parse(fs.readText(path.join(lib.dir, "lib.json"))?)?
+        const d = meta.get("deps") ?? {}
+        for name, spec in d {
+            if cargo.contains(`\n${name} = `) { continue }
+            deps += `${name} = ${tomlValue(spec)}\n`
+        }
+        for k, v in meta.get("env") ?? {} { envs[k] = expand(str(v), { lib: slash(lib.dir), crate: out, home: a.home }) }
+    }
+    if deps != "" {
+        const marker = "\n[profile.release]"
+        const at = cargo.index_of(marker)
+        const block = `# libs Rust da IDE\n${deps}`
+        if at >= 0 { cargo = cargo.slice(0, at) + "\n" + block + cargo.slice(at) } else { cargo += "\n[dependencies]\n" + block }
+    }
+    fs.writeText(path.join(out, "Cargo.toml"), cargo)?
+
+    // 3. rt.rs: o display (mipidsi) acessível às libs
+    const rtFile = path.join(out, "src", "rt.rs")
+    let rt = fs.readText(rtFile)?
+    rt = rt.replace("\nfn disp() -> &'static mut Disp", "\npub fn disp() -> &'static mut Disp")
+    for t in ["DispSpi", "DispDev", "DispIf", "Disp"] { rt = rt.replace(`\ntype ${t} =`, `\npub type ${t} =`) }
+    fs.writeText(rtFile, rt)?
+
+    // 4. main.rs: mod <lib>; e os stubs
+    const mainFile = path.join(out, "src", "main.rs")
+    let mainRs = fs.readText(mainFile)?
+    let mods = ""
+    let total = 0
+    for lib in a.libs {
+        mods += `mod ${lib.name};\n`
+        const names = stubs(fs.readText(lib.fg)?)
+        let done = []
+        for n in names {
+            const [next, ok] = replaceStub(mainRs, lib.prefix, lib.name, n)
+            mainRs = next
+            if ok { done.push(n) }
+        }
+        total += len(done)
+        let note = ""
+        if len(done) < len(names) { note = " (os outros não são usados pelo programa)" }
+        print(`lib ${lib.name}: ${len(done)} de ${len(names)} stubs ligados ao Rust${note}`)
+        // fontes: src/lib.rs -> src/<lib>/mod.rs (+ outros .rs); arquivos .h/.c para a raiz da crate
+        const srcDir = path.join(lib.dir, "src")
+        const dst = path.join(out, "src", lib.name)
+        if !fs.isDir(srcDir) { return fail(`a lib ${lib.name} não tem src/lib.rs`) }
+        copyTree(srcDir, dst)?
+        if fs.isFile(path.join(dst, "lib.rs")) {
+            fs.copy(path.join(dst, "lib.rs"), path.join(dst, "mod.rs"))?
+            fs.remove(path.join(dst, "lib.rs"))
+        }
+        for f in fs.list(lib.dir)? {
+            if f.ends_with(".h") || f.ends_with(".c") { fs.copy(path.join(lib.dir, f), path.join(out, f))? }
+        }
+    }
+    if !mainRs.contains("\nmod rt;") { return fail("main.rs gerado sem `mod rt;`") }
+    mainRs = mainRs.replace("\nmod rt;\n", "\nmod rt;\n" + mods, 1)
+    fs.writeText(mainFile, mainRs)?
+
+    // 5. o script do cargo (ambiente do C das libs + o ELF no lugar combinado)
+    let target = ""
+    const cfg = path.join(out, ".cargo", "config.toml")
+    if fs.isFile(cfg) {
+        for line in (fs.readText(cfg)?).lines() {
+            const t = line.trim()
+            if t.starts_with("target = ") { target = t.slice(len("target = ")).replace("\"", "").trim() }
+        }
+    }
+    if target == "" { return fail("não achei o target em .cargo/config.toml") }
+    const tu = target.replace("-", "_")
+    let toolchain = ""
+    if target.contains("xtensa") { toolchain = "+esp" }
+    if target.contains("avr") { toolchain = "+nightly" }
+    const tools = (a.toolDirs ?? []).map((d) => slash(d))
+    const hasTool = (exe) => {
+        for d in tools {
+            if fs.isFile(path.join(d, exe)) || fs.isFile(path.join(d, exe + ".exe")) { return true }
+        }
+        return false
+    }
+    // compilador C para as crates -sys (cc) e os cabeçalhos para o bindgen
+    if target.contains("xtensa") && hasTool("xtensa-esp32-elf-gcc") {
+        envs[`CC_${tu}`] = "xtensa-esp32-elf-gcc"
+        envs[`AR_${tu}`] = "xtensa-esp32-elf-ar"
+        envs[`CFLAGS_${tu}`] = "-mlongcalls -Os -ffunction-sections -fdata-sections"
+        let inc = ""
+        for d in tools {
+            const cand = path.join(path.dirname(d), "xtensa-esp-elf", "include")
+            if fs.isDir(cand) { inc = slash(cand) }
+        }
+        envs[`BINDGEN_EXTRA_CLANG_ARGS_${tu}`] = `--target=xtensa-esp32-elf -isystem ${inc}`
+    } else if target.contains("riscv32") && hasTool("riscv32-esp-elf-gcc") {
+        envs[`CC_${tu}`] = "riscv32-esp-elf-gcc"
+        envs[`AR_${tu}`] = "riscv32-esp-elf-ar"
+    } else if target.starts_with("thumb") && hasTool("arm-none-eabi-gcc") {
+        envs[`CC_${tu}`] = "arm-none-eabi-gcc"
+        envs[`AR_${tu}`] = "arm-none-eabi-ar"
+    } else if target.contains("avr") && hasTool("avr-gcc") {
+        envs[`CC_${tu}`] = "avr-gcc"
+        envs[`AR_${tu}`] = "avr-ar"
+    }
+    for d in tools {
+        if a.windows && fs.isFile(path.join(d, "libclang.dll")) && !envs.has("LIBCLANG_PATH") { envs["LIBCLANG_PATH"] = d }
+    }
+    const elf = path.join(cache, "target", target, "release", "fogu-app-rust")
+    const build = `cargo ${toolchain} build --release --target ${target} --target-dir "${slash(path.join(cache, "target"))}"`.replace("  ", " ")
+    if a.windows {
+        let body = "@echo off\r\nchcp 65001 >nul\r\n"
+        for v in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN", "RUSTC"] { body += `set ${v}=\r\n` }
+        for k, v in envs { body += `set "${k}=${v}"\r\n` }
+        body += `cd /d "${out.replace("/", "\\")}"\r\n`
+        body += build.replace("/", "\\") + "\r\n"
+        body += "if errorlevel 1 exit /b %ERRORLEVEL%\r\n"
+        body += `copy /y "${elf.replace("/", "\\")}" "${path.join(out, "firmware.elf").replace("/", "\\")}" >nul\r\n`
+        fs.writeText(path.join(out, "build.cmd"), body)?
+    } else {
+        let body = "#!/bin/sh\nset -e\nunset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTUP_TOOLCHAIN RUSTC\n"
+        for k, v in envs { body += `export ${k}='${v}'\n` }
+        body += `cd '${out}'\n${build}\ncp '${elf}' '${path.join(out, "firmware.elf")}'\n`
+        fs.writeText(path.join(out, "build.sh"), body)?
+    }
+    for k, v in envs { print(`  ${k}=${v}`) }
+    print(`crate pronta em ${out} (${total} funções Rust ligadas); target ${target} ${toolchain}`)
+    return true, nil
+}
+
+const [_ok, err] = main()
+if err != nil { process.exit(1) }

@@ -1,0 +1,31 @@
+// Exemplo da lib lvgl na ESP32-2432S028: um botão que conta, um slider e um switch.
+import mcu from "mcu"
+import lvgl from "../lvgl.fg"
+
+const d = mcu.display()
+const t = mcu.touch()
+lvgl.init(d.width(), d.height())
+lvgl.background(0x1E2430)
+lvgl.label(10, 8, "Fogu + LVGL")
+const btn = lvgl.button(20, 60, 140, 48, "Contar")
+const count = lvgl.label(180, 76, "0")
+const sl = lvgl.slider(20, 140, 280, 0, 100, 30)
+const sw = lvgl.switch(20, 180, false)
+const led = mcu.led().output()
+
+let n = 0
+let last = 0
+loop {
+    lvgl.poll(t, 20)
+    if lvgl.clicked(btn) {
+        n += 1
+        lvgl.setText(count, str(n))
+    }
+    const v = lvgl.value(sl)
+    if v != last {
+        last = v
+        print(`slider ${v}`)
+    }
+    led.write(!lvgl.checked(sw))   // LED da CYD é ativo em nível baixo
+    mcu.delay(20ms)
+}

@@ -1,0 +1,125 @@
+// Tarefas longas (compilar, gravar, instalar libs/toolchain): rodam num script
+// .cmd com a saída num arquivo de log, que uma task `fg` lê e envia à página
+// em tempo real (evento "job.log"). No fim: evento "job.done".
+import desktop from "desktop"
+import fs from "fogu:fs"
+import path from "fogu:path"
+import process from "fogu:process"
+import time from "fogu:time"
+import { commandLine, envLines, foguExe, isWindows, nativePath, readText, runProc, runScriptHidden, workDir } from "./util.fg"
+
+let nextId = 1
+let running = {}        // id → { label, kind, started }
+
+export fn active() {
+    let out = []
+    for id, j in running {
+        out.push({ id: int(id), label: j.label, kind: j.kind })
+    }
+    return out
+}
+
+fn script(id: int, cwd: str, lines, log: str) {
+    const dir = workDir("jobs")
+    if isWindows {
+        const file = path.join(dir, `job-${process.pid}-${id}.cmd`)
+        let body = "@echo off\r\nchcp 65001 >nul\r\n" + envLines()
+        body += `cd /d "${nativePath(cwd)}"\r\n`
+        for l in lines {
+            body += `${l} >> "${nativePath(log)}" 2>&1\r\n`
+            body += "if errorlevel 1 exit /b %ERRORLEVEL%\r\n"
+        }
+        body += "exit /b 0\r\n"
+        fs.writeText(file, body)?
+        return file
+    }
+    const file = path.join(dir, `job-${process.pid}-${id}.sh`)
+    let body = "#!/bin/sh\nset -e\nexport NO_COLOR=1\n"
+    body += `cd '${cwd}'\n`
+    for l in lines {
+        body += `${l} >> '${log}' 2>&1\n`
+    }
+    fs.writeText(file, body)?
+    return file
+}
+
+// Inicia uma tarefa. `steps` = lista de [exe, args]. Devolve o id na hora.
+export fn start(label: str, kind: str, cwd: str, steps, meta = nil) {
+    const id = nextId
+    nextId += 1
+    const log = path.join(workDir("jobs"), `job-${process.pid}-${id}.log`)
+    fs.writeText(log, "")?
+    let lines = []
+    for s in steps {
+        lines.push(commandLine(s[0], s[1]))
+    }
+    const cmd = script(id, cwd, lines, log)?
+    running[str(id)] = { label: label, kind: kind, started: time.now() }
+    desktop.emit("job.start", { id: id, label: label, kind: kind, command: lines.join("  &&  "), meta: meta })
+
+    const st = { finished: false, result: nil, err: nil }
+    fg fn() {
+        let code = -1
+        let e = nil
+        if isWindows {
+            const [c, ce] = runScriptHidden(cmd)
+            code = c ?? -1
+            e = ce
+        } else {
+            const [r, re] = runProc("sh", [cmd])
+            if r != nil { code = r.code }
+            e = re
+        }
+        st.result = { code: code, stderr: "" }
+        st.err = e
+        st.finished = true
+    }()
+
+    fg fn() {
+        let sent = 0
+        loop {
+            const done = st.finished
+            const [text, _e] = readText(log)
+            if text != nil && len(text) > sent {
+                desktop.emit("job.log", { id: id, text: text.slice(sent) })
+                sent = len(text)
+            }
+            if done { break }
+            time.delay(150ms)
+        }
+        let code = -1
+        let errText = ""
+        if st.err != nil {
+            errText = st.err.message
+        } else if st.result != nil {
+            code = st.result.code
+            errText = st.result.stderr ?? ""
+        }
+        const ms = time.now() - running[str(id)].started
+        running.remove(str(id))
+        desktop.emit("job.done", { id: id, kind: kind, ok: code == 0, code: code, ms: ms, error: errText, meta: meta })
+    }()
+    return id
+}
+
+// Interrompe as ferramentas em execução (mcu, cargo/espup, fogu add).
+export fn cancelAll() {
+    if isWindows {
+        for exe in ["fogu-mcu.exe", "espup.exe"] {
+            runProc("taskkill", ["/F", "/T", "/IM", exe])
+        }
+    } else {
+        runProc("pkill", ["-f", "fogu-mcu"])
+        runProc("pkill", ["-f", "espup"])
+    }
+    return true
+}
+
+export fn fogu(args) {
+    return [foguExe(), args]
+}
+
+export fn register() {
+    desktop.command("jobs.active", fn() { return active() })
+    desktop.command("jobs.cancel", fn() { return cancelAll() })
+}

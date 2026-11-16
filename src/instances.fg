@@ -1,0 +1,159 @@
+// Várias janelas da IDE ao mesmo tempo: cada janela publica num arquivo
+// (dataDir/instances/<pid>.json) o projeto aberto e a porta serial em uso,
+// renovado a cada 2 s. Antes de usar uma porta, uma janela vê se outra está
+// com ela e pede para soltar (arquivo <pid>.release na "caixa" da outra).
+import fs from "fogu:fs"
+import json from "fogu:json"
+import path from "fogu:path"
+import process from "fogu:process"
+import time from "fogu:time"
+import { listDir, parseJson, readText, workDir } from "./util.fg"
+
+const STALE_MS = 7000
+const me = str(process.pid)
+const st = { workspace: nil, serialPort: nil, running: false, onRelease: nil }
+
+fn dir() {
+    return workDir("instances")
+}
+
+fn myFile() {
+    return path.join(dir(), `${me}.json`)
+}
+
+fn write() {
+    return fs.writeText(myFile(), json.stringify({
+        pid: me,
+        workspace: st.workspace,
+        serialPort: st.serialPort,
+        beat: time.now(),
+    }))
+}
+
+export fn update(fields) {
+    if fields.has("workspace") { st.workspace = fields.workspace }
+    if fields.has("serialPort") { st.serialPort = fields.serialPort }
+    write()
+    return nil
+}
+
+// Quem chama quando outra janela pede a porta: (port) => nil.
+export fn onRelease(handler) {
+    st.onRelease = handler
+}
+
+fn checkInbox() {
+    const file = path.join(dir(), `${me}.release`)
+    if !fs.exists(file) {
+        return nil
+    }
+    const [port, _e] = readText(file)
+    fs.remove(file)
+    if port != nil && st.onRelease != nil && st.serialPort != nil && st.serialPort.lower() == port.trim().lower() {
+        st.onRelease(port.trim())
+    }
+    return nil
+}
+
+// As outras janelas vivas: [{ pid, workspace, serialPort }]. Remove registros velhos.
+export fn others() {
+    let out = []
+    const [names, err] = listDir(dir())
+    if err != nil {
+        return out
+    }
+    const now = time.now()
+    for name in names {
+        if !name.ends_with(".json") || name == `${me}.json` {
+            continue
+        }
+        const file = path.join(dir(), name)
+        const [text, rerr] = readText(file)
+        if rerr != nil { continue }
+        const [data, perr] = parseJson(text)
+        if perr != nil || typeof(data) != "map" { continue }
+        if now - (data.beat ?? 0) > STALE_MS {
+            fs.remove(file)
+            continue
+        }
+        out.push(data)
+    }
+    return out
+}
+
+fn sameText(a, b) {
+    return a != nil && b != nil && str(a).lower() == str(b).lower()
+}
+
+// A outra janela que está com a porta aberta, ou nil.
+export fn holder(port) {
+    for o in others() {
+        if sameText(o.serialPort, port) {
+            return o
+        }
+    }
+    return nil
+}
+
+// Uma outra janela já está com este projeto aberto?
+export fn workspaceOpenElsewhere(dir) {
+    for o in others() {
+        if sameText(o.workspace, dir) {
+            return true
+        }
+    }
+    return false
+}
+
+// Garante que nenhuma outra janela esteja com a porta: pede e espera até 5 s.
+export fn ensureFree(port) {
+    if port == nil || port == "" {
+        return true
+    }
+    let h = holder(port)
+    if h == nil {
+        return true
+    }
+    fs.writeText(path.join(dir(), `${h.pid}.release`), port)?
+    for _i in 0..50 {
+        time.delay(100ms)
+        h = holder(port)
+        if h == nil {
+            time.delay(300ms)        // o sistema solta a porta logo depois de fechar
+            return true
+        }
+    }
+    let where = "outra janela da IDE"
+    if h.workspace != nil {
+        where = `a janela da IDE com o projeto ${path.basename(h.workspace)}`
+    }
+    return nil, error(`${port} está em uso por ${where}; feche o monitor serial lá`)
+}
+
+// Batimento: renova o registro e atende pedidos de outras janelas.
+export fn start() {
+    if st.running {
+        return nil
+    }
+    st.running = true
+    write()
+    fg fn() {
+        loop {
+            if !st.running { break }
+            write()
+            checkInbox()
+            time.delay(1s)
+        }
+    }()
+    return nil
+}
+
+export fn stop() {
+    st.running = false
+    fs.remove(myFile())
+    return nil
+}
+
+export fn pid() {
+    return me
+}

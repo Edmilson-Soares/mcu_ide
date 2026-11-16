@@ -1,0 +1,219 @@
+// Placas suportadas (fogu mcu boards), exemplos da lib mcu e portas seriais.
+import desktop from "desktop"
+import fs from "fogu:fs"
+import path from "fogu:path"
+import serial from "hardware/serial"
+import { fogu, readText, slash } from "./util.fg"
+// Exemplos da própria IDE (eventos de pino na CYD), embutidos como texto no executável.
+import EX1 from "../examples/pino-01-onclick.fg.txt"
+import EX2 from "../examples/pino-02-ondblclick.fg.txt"
+import EX3 from "../examples/pino-03-onchange.fg.txt"
+import EX4 from "../examples/pino-04-onpress-onrelease.fg.txt"
+import EX5 from "../examples/pino-05-onedge.fg.txt"
+import EX6 from "../examples/pino-06-oninterrupt.fg.txt"
+
+const IDE_PREFIX = "ide-exemplos/"
+const IDE_EXAMPLES = [
+    { name: "pino-01-onclick.fg", text: EX1 },
+    { name: "pino-02-ondblclick.fg", text: EX2 },
+    { name: "pino-03-onchange.fg", text: EX3 },
+    { name: "pino-04-onpress-onrelease.fg", text: EX4 },
+    { name: "pino-05-onedge.fg", text: EX5 },
+    { name: "pino-06-oninterrupt.fg", text: EX6 },
+]
+
+let cache = nil
+let libPath = nil
+
+fn between(s: str, a: str, b: str) {
+    const i = s.index_of(a)
+    if i < 0 {
+        return ""
+    }
+    const rest = s.slice(i + len(a))
+    if b == "" {
+        return rest.trim()
+    }
+    const j = rest.index_of(b)
+    if j < 0 {
+        return rest.trim()
+    }
+    return rest.slice(0, j).trim()
+}
+
+fn family(chip: str) {
+    const c = chip.lower()
+    if c.starts_with("esp32") { return "ESP32" }
+    if c.starts_with("stm32") { return "STM32" }
+    if c.starts_with("rp2040") { return "RP2040" }
+    if c.starts_with("atmega") { return "AVR" }
+    return chip
+}
+
+// Converte a tabela de texto de `fogu mcu boards` numa lista.
+export fn parse(text: str) {
+    let boards = []
+    let inBoards = false
+    for raw in text.lines() {
+        const line = raw.replace("\r", "")
+        if line.starts_with("Boards:") { inBoards = true; continue }
+        if line.starts_with("Chips:") { break }
+        if !inBoards || line.trim() == "" { continue }
+        const parts = line.trim().split(" ").filter((t) => t != "")
+        // linha de continuação: muito recuada, sem "LED"
+        if line.starts_with("    ") || !line.contains(" LED ") {
+            if len(boards) > 0 {
+                const b = boards[len(boards) - 1]
+                b.description = (b.description + " " + line.trim()).trim()
+            }
+            continue
+        }
+        boards.push({
+            id: parts[0],
+            chip: parts[1],
+            family: family(parts[1]),
+            led: between(line, " LED ", " button "),
+            button: between(line, " button ", " console "),
+            console: between(line, " console ", " flash:"),
+            flash: between(line, " flash: ", ""),
+            description: "",
+            network: parts[1].lower().starts_with("esp32"),
+        })
+    }
+    return boards
+}
+
+export fn list() {
+    if cache != nil {
+        return cache
+    }
+    const r = fogu(["mcu", "boards"])?
+    if !r.ok {
+        return nil, error(`fogu mcu boards falhou: ${r.stderr}`)
+    }
+    cache = parse(r.stdout)
+    return cache
+}
+
+// Pasta da lib mcu (para os exemplos).
+export fn mcuLibrary() {
+    if libPath != nil {
+        return libPath
+    }
+    const r = fogu(["mcu", "path"])?
+    for line in r.stdout.lines() {
+        if line.starts_with("library") {
+            libPath = slash(line.slice(len("library")).trim())
+        }
+    }
+    if libPath == nil {
+        return nil, error("lib mcu não encontrada (rode: fogu add -g mcu)")
+    }
+    return libPath
+}
+
+// Primeira linha de comentário de um exemplo, como descrição.
+fn summary(text: str) {
+    for line in text.lines() {
+        const t = line.trim()
+        if t.starts_with("//") {
+            return t.slice(2).trim()
+        }
+        if t != "" { break }
+    }
+    return ""
+}
+
+fn exampleInfo(name: str, full: str, t: str, source: str) {
+    return {
+        name: name,
+        path: full,
+        summary: summary(t),
+        cyd: t.contains("2432s028") || t.contains("CYD") || t.contains("mcu.display") || t.contains("mcu.touch"),
+        esp: t.contains("esp32") || t.contains("wifi") || t.contains("espnow") || t.contains("ble") || t.contains("GPIO"),
+        pins: t.contains(".onClick(") || t.contains(".onChange(") || t.contains(".onDblClick(") || t.contains(".onPress(") || t.contains(".onEdge(") || t.contains(".onInterrupt("),
+        source: source,
+    }
+}
+
+export fn examples() {
+    let out = []
+    // primeiro os da IDE (eventos de pino), depois os da lib mcu
+    for ex in IDE_EXAMPLES {
+        out.push(exampleInfo(ex.name, IDE_PREFIX + ex.name, ex.text, "ide"))
+    }
+    const lib = mcuLibrary()?
+    const dir = path.join(lib, "examples")
+    for name in fs.list(dir)? {
+        if !name.ends_with(".fg") { continue }
+        const full = slash(path.join(dir, name))
+        const [text, _e] = readText(full)
+        const t = text ?? ""
+        out.push(exampleInfo(name, full, t, "mcu"))
+    }
+    return out
+}
+
+// Chips USB-serial comuns nas placas (CH340 da CYD, CP210x, FTDI, ESP USB-JTAG, ST-Link, Arduino).
+const KNOWN = {
+    "6790": "CH340 (ESP32-2432S028 / CYD)",
+    "4292": "CP210x",
+    "1027": "FTDI",
+    "12346": "ESP32 USB-Serial-JTAG",
+    "1155": "ST-Link / STM32",
+    "9025": "Arduino",
+    "11914": "Raspberry Pi Pico",
+}
+
+fn serialList() {
+    const l = serial.list()?
+    return l, nil
+}
+
+export fn ports() {
+    const [list, err] = serialList()
+    if err != nil {
+        // sem a parte nativa da lib hardware: usa a ferramenta mcu
+        const r = fogu(["mcu", "ports"])?
+        let out = []
+        for line in r.stdout.lines() {
+            const t = line.trim()
+            if t == "" { continue }
+            const name = t.split(" ")[0]
+            out.push({ name: name, label: t.slice(len(name)).trim(), board: t.contains("CH340") || t.contains("CP210") })
+        }
+        return out
+    }
+    let out = []
+    for p in list {
+        const hint = KNOWN[str(p.vid ?? "")]
+        out.push({
+            name: p.name,
+            label: p.product ?? p.manufacturer ?? p.type,
+            vid: p.vid,
+            pid: p.pid,
+            hint: hint,
+            board: hint != nil,
+        })
+    }
+    return out
+}
+
+export fn register() {
+    desktop.command("boards.list", fn() { return list() })
+    desktop.command("boards.examples", fn() { return examples() })
+    desktop.command("ports.list", fn() { return ports() })
+    desktop.command("examples.read", fn(p) {
+        if typeof(p) == "str" && p.starts_with(IDE_PREFIX) {
+            for ex in IDE_EXAMPLES {
+                if IDE_PREFIX + ex.name == p { return { path: p, name: ex.name, text: ex.text } }
+            }
+            return nil, error("exemplo inválido")
+        }
+        const lib = mcuLibrary()?
+        if typeof(p) != "str" || !slash(p).starts_with(lib) {
+            return nil, error("exemplo inválido")
+        }
+        return { path: p, name: path.basename(p), text: fs.readText(p)? }
+    })
+}

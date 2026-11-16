@@ -1,0 +1,32 @@
+// Módulo Rust desta lib (vira `mod <nome>` na crate do firmware gerada pelo fogu mcu).
+//
+// Cada `pub fn` responde a um stub `export fn` do arquivo .fg cujo corpo
+// começa com `// rust` (camelCase no Fogu, snake_case aqui). Tipos:
+// int → i32, bool → bool, str → crate::rt::Str (as_bytes(), len()).
+// O runtime do firmware está em `crate::rt` (display: rt::disp(), pinos,
+// serial...). Sem std: `core` só, sem alocação (ou use as crates em lib.json).
+#![allow(dead_code)]
+
+use crate::rt;
+
+/// soma(a, b) -> int
+pub fn soma(a: i32, b: i32) -> i32 {
+    a.wrapping_add(b)
+}
+
+/// comprimento(s) -> int: os bytes de um texto
+pub fn comprimento(s: rt::Str) -> i32 {
+    s.as_bytes().len() as i32
+}
+
+/// crc8(s) -> int: CRC-8 (polinômio 0x07) dos bytes de um texto
+pub fn crc8(s: rt::Str) -> i32 {
+    let mut crc: u8 = 0;
+    for &b in s.as_bytes() {
+        crc ^= b;
+        for _ in 0..8 {
+            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+        }
+    }
+    crc as i32
+}

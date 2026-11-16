@@ -1,0 +1,6 @@
+/dist
+/.desktop-data
+/.build
+/fogu_modules
+/web/node_modules
+/web/dist

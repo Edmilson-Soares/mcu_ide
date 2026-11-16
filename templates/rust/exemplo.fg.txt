@@ -1,0 +1,10 @@
+// Exemplo da lib Rust NOME: chama funções escritas em Rust a partir do Fogu.
+import mcu from "mcu"
+import NOME from "../NOME.fg"
+
+let n = 0
+loop {
+    n += 1
+    print(`soma ${NOME.soma(n, 100)}  crc8("fogu") = ${NOME.crc8("fogu")}  resumo ${NOME.resumo("fogu")}`)
+    mcu.delay(1s)
+}

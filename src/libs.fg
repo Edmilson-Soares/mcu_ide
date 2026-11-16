@@ -1,0 +1,451 @@
+// Bibliotecas:
+//  - pacotes Fogu do catálogo https://fogulang.microaitec.com/api/libs
+//    (instalar/remover/atualizar com `fogu add` / `fogu remove`, no projeto ou global);
+//  - libs MCU do usuário (criar, editar, copiar, remover), em <projeto>/libs/<nome>/
+//    ou na pasta global ~/.fogu/mcu-libs/<nome>/. A IDE embute essas libs no
+//    código antes de compilar (o firmware só aceita `import mcu from "mcu"`).
+import desktop from "desktop"
+import fs from "fogu:fs"
+import http from "fogu:http"
+import json from "fogu:json"
+import path from "fogu:path"
+import process from "fogu:process"
+import jobs from "./jobs.fg"
+import workspace from "./workspace.fg"
+import { fogu, parseJson, readText, slash } from "./util.fg"
+// modelos das libs Rust (importados como texto; vão junto no executável da IDE)
+import RUST_FG from "../templates/rust/lib.fg.txt"
+import RUST_RS from "../templates/rust/lib.rs.txt"
+import RUST_EX from "../templates/rust/exemplo.fg.txt"
+import LVGL_FG from "../templates/lvgl/lvgl.fg.txt"
+import LVGL_RS from "../templates/lvgl/lib.rs.txt"
+import LVGL_CONF from "../templates/lvgl/lv_conf.h.txt"
+import LVGL_EX from "../templates/lvgl/exemplo.fg.txt"
+
+export const CATALOG_URL = "https://fogulang.microaitec.com/api/libs"
+
+let catalogCache = nil
+
+// ---------- pacotes Fogu ----------
+
+fn catalog(force = false) {
+    if catalogCache != nil && !force {
+        return catalogCache
+    }
+    const r = http.get(CATALOG_URL, { timeout: 15s })?
+    if r.status != 200 {
+        return nil, error(`catálogo indisponível (HTTP ${r.status})`)
+    }
+    const data = json.parse(r.body)?
+    let out = []
+    for lib in data {
+        out.push({
+            name: lib.name,
+            description: lib.description ?? "",
+            latest: lib.latest ?? "",
+            versions: (lib.versions ?? []).map((v) => v.version),
+            native: (lib.versions ?? [{}])[0]?.native ?? [],
+            size: (lib.versions ?? [{}])[0]?.size ?? 0,
+        })
+    }
+    catalogCache = out
+    return out
+}
+
+fn storeDir() {
+    const r = fogu(["pm", "path"])?
+    return slash(r.stdout.trim())
+}
+
+// Pacotes no store global: [{ name, id, size }].
+fn installedGlobal() {
+    const r = fogu(["pm", "ls"])?
+    let out = []
+    for line in r.stdout.lines() {
+        const t = line.trim()
+        if t == "" || t.starts_with("store:") || t.contains("package(s)") { continue }
+        const parts = t.split(" ").filter((x) => x != "")
+        const id = parts[0]
+        const at = id.index_of("@")
+        if at <= 0 { continue }
+        out.push({ name: id.slice(0, at), id: id, size: parts.slice(1).join(" ") })
+    }
+    return out
+}
+
+fn projectManifest() {
+    const root = workspace.current()
+    if root == nil { return nil }
+    const file = path.join(root, "fogu.json")
+    const [text, err] = readText(file)
+    if err != nil { return nil }
+    const [data, perr] = parseJson(text)
+    if perr != nil { return nil }
+    return data
+}
+
+fn installedProject() {
+    const m = projectManifest()
+    let out = []
+    if m == nil || typeof(m.dependencies) != "map" { return out }
+    for name, src in m.dependencies {
+        out.push({ name: name, source: str(src) })
+    }
+    return out
+}
+
+fn ensureManifest() {
+    const root = workspace.current()
+    if root == nil {
+        return nil, error("abra uma pasta de projeto primeiro")
+    }
+    const file = path.join(root, "fogu.json")
+    if !fs.exists(file) {
+        fs.writeText(file, json.stringify({ name: path.basename(root), version: "0.1.0", entry: "main.fg", dependencies: {} }))?
+    }
+    return root
+}
+
+fn validName(n) {
+    if typeof(n) != "str" || n == "" || n.contains(" ") || n.contains("..") || n.contains("\\") {
+        return nil, error(`nome de pacote inválido: ${n}`)
+    }
+    return n
+}
+
+fn install(p) {
+    const name = validName(p?.name)?
+    let spec = name
+    if typeof(p?.version) == "str" && p.version != "" {
+        spec = `${name}@${p.version}`
+    }
+    if p?.scope == "project" {
+        const root = ensureManifest()?
+        return jobs.start(`Instalar ${spec} no projeto`, "lib", root, [jobs.fogu(["add", spec])], { lib: name })
+    }
+    return jobs.start(`Instalar ${spec} (global)`, "lib", desktop.dataDir(), [jobs.fogu(["add", "-g", spec])], { lib: name })
+}
+
+fn update(p) {
+    const name = validName(p?.name)?
+    if p?.scope == "project" {
+        const root = ensureManifest()?
+        return jobs.start(`Atualizar ${name}`, "lib", root, [jobs.fogu(["update", name])], { lib: name })
+    }
+    return jobs.start(`Atualizar ${name} (global)`, "lib", desktop.dataDir(), [jobs.fogu(["add", "-g", name])], { lib: name })
+}
+
+fn remove(p) {
+    const name = validName(p?.name)?
+    const scope = p?.scope ?? "global"
+    let where = "global"
+    if scope == "project" { where = "projeto" }
+    const ok = desktop.dialog.confirm(`Remover o pacote "${name}" (${where})?`, { title: "Remover biblioteca", kind: "warning", ok: "Remover", cancel: "Cancelar" })?
+    if !ok { return false }
+    if scope == "project" {
+        const root = ensureManifest()?
+        return jobs.start(`Remover ${name} do projeto`, "lib", root, [jobs.fogu(["remove", name])], { lib: name })
+    }
+    // global: apaga as versões do store (name@hash)
+    const store = storeDir()?
+    let removed = 0
+    for entry in fs.list(store)? {
+        if entry.starts_with(name + "@") {
+            fs.removeAll(path.join(store, entry))?
+            removed += 1
+        }
+    }
+    desktop.emit("libs.changed", nil)
+    return removed > 0
+}
+
+// ---------- libs MCU do usuário ----------
+
+fn globalLibsDir() {
+    const home = process.env("USERPROFILE") ?? process.env("HOME") ?? "."
+    const dir = slash(path.join(home, ".fogu", "mcu-libs"))
+    fs.mkdir(dir)
+    return dir
+}
+
+fn projectLibsDir() {
+    const root = workspace.current()
+    if root == nil { return nil }
+    return slash(path.join(root, "libs"))
+}
+
+fn readLib(dir: str, scope: str) {
+    const name = path.basename(dir)
+    let meta = { name: name, version: "0.1.0", description: "", author: "", main: `${name}.fg`, boards: [], kind: "fogu" }
+    const [text, err] = readText(path.join(dir, "lib.json"))
+    if err == nil {
+        const [data, perr] = parseJson(text)
+        if perr == nil && typeof(data) == "map" {
+            meta = meta.merge(data)
+        }
+    }
+    const main = slash(path.join(dir, meta.main))
+    if !fs.isFile(main) { return nil }
+    const files = fs.glob(slash(path.join(dir, "**", "*"))).filter((f) => fs.isFile(f)).map((f) => slash(f))
+    // lib Rust: src/lib.rs implementa os stubs `// rust` do .fg
+    if meta.kind == "fogu" && fs.isFile(path.join(dir, "src", "lib.rs")) { meta.kind = "rust" }
+    return meta.merge({ scope: scope, dir: slash(dir), mainPath: main, files: files })
+}
+
+fn userLibs() {
+    let out = []
+    let sources = [[globalLibsDir(), "global"]]
+    const pd = projectLibsDir()
+    if pd != nil { sources.push([pd, "project"]) }
+    for s in sources {
+        if !fs.isDir(s[0]) { continue }
+        for name in fs.list(s[0])? {
+            const dir = path.join(s[0], name)
+            if fs.isDir(dir) {
+                const lib = readLib(dir, s[1])
+                if lib != nil { out.push(lib) }
+            }
+        }
+    }
+    return out
+}
+
+fn validLibName(n) {
+    if typeof(n) != "str" || n == "" {
+        return nil, error("dê um nome à biblioteca")
+    }
+    const ok = "abcdefghijklmnopqrstuvwxyz0123456789_"
+    for i in 0..len(n) {
+        if !ok.contains(n.slice(i, i + 1)) {
+            return nil, error("use só letras minúsculas, números e _ no nome (ex.: tela_util)")
+        }
+    }
+    return n
+}
+
+fn libTemplate(name: str, description: str) {
+    return [
+        `// ${name}: ${description}`,
+        "//",
+        "// Biblioteca MCU para a IDE Fogu. Use no seu programa com:",
+        `//     import ${name} from "./libs/${name}/${name}.fg"`,
+        `//     ${name}.limitar(valor, 0, 100)`,
+        "// A IDE embute este arquivo no firmware ao compilar (só `export` vira API).",
+        "// No firmware, parâmetros que não são int precisam de tipo:",
+        "//     d: display, t: touch, p: pin, s: str, b: bool, w: widget, dur: duration",
+        "import mcu from \"mcu\"",
+        "",
+        "// Limita v ao intervalo [lo, hi].",
+        "export fn limitar(v: int, lo: int, hi: int): int {",
+        "    if v < lo { return lo }",
+        "    if v > hi { return hi }",
+        "    return v",
+        "}",
+        "",
+        "// Converte v de [a1, a2] para [b1, b2] (como o map() do Arduino).",
+        "export fn mapear(v: int, a1: int, a2: int, b1: int, b2: int): int {",
+        "    return b1 + (v - a1) * (b2 - b1) / (a2 - a1)",
+        "}",
+        "",
+        "// Barra de título no topo da tela da CYD (d = mcu.display()).",
+        "export fn titulo(d: display, texto: str) {",
+        "    d.fillRect(0, 0, d.width(), 28, mcu.rgb(40, 44, 60))",
+        "    d.text(8, 6, texto, mcu.rgb(255, 255, 255), { size: 2 })",
+        "}",
+        "",
+        "// Espera `ms` milissegundos.",
+        "export fn esperar(ms: int) {",
+        "    mcu.delayMs(ms)",
+        "}",
+        "",
+    ].join("\n")
+}
+
+fn exampleTemplate(name: str) {
+    return [
+        `// Exemplo da biblioteca ${name} na ESP32-2432S028.`,
+        "import mcu from \"mcu\"",
+        `import ${name} from "../${name}.fg"`,
+        "",
+        "const d = mcu.display()",
+        `${name}.titulo(d, "${name}")`,
+        "let n = 0",
+        "loop {",
+        `    n = ${name}.limitar(n + 10, 0, 100)`,
+        "    print(`valor ${n}`)",
+        `    ${name}.esperar(500)`,
+        "}",
+        "",
+    ].join("\n")
+}
+
+fn createLib(p) {
+    const name = validLibName(p?.name)?
+    const scope = p?.scope ?? "project"
+    let base = globalLibsDir()
+    if scope == "project" {
+        base = projectLibsDir()
+        if base == nil { return nil, error("abra uma pasta de projeto primeiro") }
+    }
+    const dir = slash(path.join(base, name))
+    if fs.exists(dir) {
+        return nil, error(`a biblioteca ${name} já existe em ${base}`)
+    }
+    const description = p?.description ?? "biblioteca MCU"
+    const kind = p?.kind ?? "fogu"   // "fogu" | "rust" | "lvgl"
+    fs.mkdir(path.join(dir, "examples"))?
+    let meta = {
+        name: name,
+        version: p?.version ?? "0.1.0",
+        description: description,
+        author: p?.author ?? "",
+        main: `${name}.fg`,
+        boards: ["esp32-2432s028"],
+        kind: kind,
+    }
+    const fill = (t) => t.replace("NOME", name).replace("DESCRICAO", description)
+    if kind == "rust" {
+        // deps: crates do crates.io para o Cargo.toml do firmware; env: variáveis do cargo
+        meta = meta.merge({ deps: {}, env: {} })
+        fs.mkdir(path.join(dir, "src"))?
+        fs.writeText(path.join(dir, `${name}.fg`), fill(RUST_FG))?
+        fs.writeText(path.join(dir, "src", "lib.rs"), RUST_RS)?
+        fs.writeText(path.join(dir, "examples", "exemplo.fg"), fill(RUST_EX))?
+    } else if kind == "lvgl" {
+        if name != "lvgl" { return nil, error("a lib LVGL precisa se chamar lvgl (o código Rust usa esse nome)") }
+        meta = meta.merge({
+            deps: { "lvgl-rust-sys": { version: "0.1.2", "default-features": false, features: ["build-lvgl", "use-string-functions", "color_depth_16"] } },
+            env: { DEP_LV_CONFIG_PATH: "${crate}" },
+            requires: "mcu.display() e mcu.touch() no programa; toolchain C da placa (xtensa-esp32-elf-gcc vem com o espup) e libclang (esp-clang)",
+        })
+        fs.mkdir(path.join(dir, "src"))?
+        fs.writeText(path.join(dir, `${name}.fg`), LVGL_FG)?
+        fs.writeText(path.join(dir, "src", "lib.rs"), LVGL_RS)?
+        fs.writeText(path.join(dir, "lv_conf.h"), LVGL_CONF)?
+        fs.writeText(path.join(dir, "examples", "exemplo.fg"), LVGL_EX)?
+    } else {
+        fs.writeText(path.join(dir, `${name}.fg`), libTemplate(name, description))?
+        fs.writeText(path.join(dir, "examples", "exemplo.fg"), exampleTemplate(name))?
+    }
+    fs.writeText(path.join(dir, "lib.json"), json.stringify(meta, { indent: 2 }))?
+    const fence = "```"
+    let readme = "# " + name + "\n\n" + description + "\n\n" + fence + "fogu\nimport " + name + " from \"./libs/" + name + "/" + name + ".fg\"\n" + fence + "\n"
+    if kind != "fogu" {
+        readme += "\nLib em **Rust**: as funções `export fn` do .fg cujo corpo começa com `// rust` são implementadas em `src/lib.rs` (mesmo nome em snake_case). Ao compilar, a IDE gera o firmware com `fogu mcu build`, junta os módulos Rust e as crates de `lib.json` (`deps`) e recompila com o cargo.\n"
+    }
+    fs.writeText(path.join(dir, "README.md"), readme)?
+    desktop.emit("libs.changed", nil)
+    if scope == "project" {
+        desktop.emit("workspace", workspace.tree())
+    }
+    return readLib(dir, scope)
+}
+
+fn ownedLibDir(dir) {
+    if typeof(dir) != "str" { return nil, error("biblioteca inválida") }
+    const d = slash(dir).lower()
+    const g = globalLibsDir().lower()
+    const pd = projectLibsDir()
+    if d.starts_with(g + "/") || (pd != nil && d.starts_with(pd.lower() + "/")) {
+        return dir
+    }
+    return nil, error("essa pasta não é uma biblioteca da IDE")
+}
+
+fn saveMeta(p) {
+    const dir = ownedLibDir(p?.dir)?
+    const lib = readLib(dir, "")
+    if lib == nil { return nil, error("biblioteca não encontrada") }
+    const meta = {
+        name: lib.name,
+        version: p?.version ?? lib.version,
+        description: p?.description ?? lib.description,
+        author: p?.author ?? lib.author,
+        main: lib.main,
+        boards: p?.boards ?? lib.boards,
+        kind: lib.kind,
+    }
+    for k in ["deps", "env", "requires"] {
+        if lib.has(k) { meta[k] = lib[k] }
+    }
+    fs.writeText(path.join(dir, "lib.json"), json.stringify(meta))?
+    desktop.emit("libs.changed", nil)
+    return meta
+}
+
+fn deleteLib(p) {
+    const dir = ownedLibDir(p?.dir)?
+    const ok = desktop.dialog.confirm(`Excluir a biblioteca "${path.basename(dir)}" e todos os seus arquivos?`, { title: "Remover biblioteca", kind: "warning", ok: "Excluir", cancel: "Cancelar" })?
+    if !ok { return false }
+    fs.removeAll(dir)?
+    desktop.emit("libs.changed", nil)
+    desktop.emit("workspace", workspace.tree())
+    return true
+}
+
+fn copyTree(src: str, dst: str) {
+    fs.mkdir(dst)?
+    for name in fs.list(src)? {
+        const a = path.join(src, name)
+        const b = path.join(dst, name)
+        if fs.isDir(a) {
+            copyTree(a, b)?
+        } else {
+            fs.copy(a, b)?
+        }
+    }
+    return nil
+}
+
+// Copia uma lib global para o projeto (instalar) ou do projeto para a global (publicar).
+fn copyLib(p) {
+    const dir = ownedLibDir(p?.dir)?
+    const name = path.basename(dir)
+    let target = globalLibsDir()
+    if p?.to == "project" {
+        target = projectLibsDir()
+        if target == nil { return nil, error("abra uma pasta de projeto primeiro") }
+    }
+    const dest = path.join(target, name)
+    if fs.exists(dest) {
+        const ok = desktop.dialog.confirm(`"${name}" já existe no destino. Substituir?`, { title: "Copiar biblioteca", kind: "warning", ok: "Substituir", cancel: "Cancelar" })?
+        if !ok { return false }
+        fs.removeAll(dest)?
+    }
+    copyTree(dir, dest)?
+    desktop.emit("libs.changed", nil)
+    desktop.emit("workspace", workspace.tree())
+    return true
+}
+
+// Das libs embutidas num programa ([caminho do .fg]), as que são Rust:
+// [{ name, dir, fg }].
+export fn rustLibs(paths) {
+    let out = []
+    for p in paths {
+        const dir = path.dirname(slash(str(p)))
+        const lib = readLib(dir, "")
+        if lib != nil && lib.kind != "fogu" {
+            out.push({ name: lib.name, dir: lib.dir, fg: lib.mainPath, kind: lib.kind })
+        }
+    }
+    return out
+}
+
+export fn register() {
+    workspace.allowRoot(globalLibsDir())
+    desktop.command("libs.catalog", fn(p) { return catalog(p?.force == true) })
+    desktop.command("libs.installed", fn() {
+        return { global: installedGlobal()?, project: installedProject(), hasProject: workspace.current() != nil }
+    })
+    desktop.command("libs.install", fn(p) { return install(p) })
+    desktop.command("libs.update", fn(p) { return update(p) })
+    desktop.command("libs.remove", fn(p) { return remove(p) })
+    desktop.command("userlibs.list", fn() { return userLibs() })
+    desktop.command("userlibs.create", fn(p) { return createLib(p) })
+    desktop.command("userlibs.save", fn(p) { return saveMeta(p) })
+    desktop.command("userlibs.delete", fn(p) { return deleteLib(p) })
+    desktop.command("userlibs.copy", fn(p) { return copyLib(p) })
+    desktop.command("userlibs.rust", fn(p) { return rustLibs(p?.paths ?? []) })
+    desktop.command("userlibs.dirs", fn() { return { global: globalLibsDir(), project: projectLibsDir() } })
+}

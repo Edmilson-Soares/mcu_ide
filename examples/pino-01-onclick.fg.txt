@@ -1,0 +1,24 @@
+// Pino 1 — onClick: cada clique no botão BOOT acende/apaga o LED vermelho.
+//
+//   button.onClick(h, { debounce: 20ms })
+// O clique é pressionar e soltar (com debounce). O pino ganha pull-up sozinho
+// (botão ligado ao GND). O handler roda durante mcu.delay / mcu.poll.
+import mcu from "mcu"
+
+const led = mcu.led().output()      // vermelho, GPIO4 (ativo em nível baixo)
+const button = mcu.button()         // BOOT, GPIO0
+let on = false
+let clicks = 0
+
+led.high()                          // apagado
+button.onClick(() => {
+    clicks += 1
+    on = !on
+    led.write(!on)                  // low = aceso
+    if on { print(`clique ${clicks}: LED aceso`) } else { print(`clique ${clicks}: LED apagado`) }
+})
+
+print("clique no botão BOOT")
+loop {
+    mcu.delay(20ms)                 // os eventos são tratados enquanto espera
+}
