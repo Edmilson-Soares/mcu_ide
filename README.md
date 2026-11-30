@@ -4,7 +4,8 @@ IDE desktop para escrever firmware em [Fogu](https://fogulang.microaitec.com), c
 **ESP32-2432S028** ("Cheap Yellow Display", CYD). Também funciona com as outras placas do `fogu mcu`.
 A IDE trabalha direto com os arquivos e pastas do disco.
 
-- **Backend:** Fogu 0.7.4 com as libs `desktop` 0.5.2 (janela), `hardware` (monitor serial) e `mcu` 0.7.0 (compilar e gravar).
+- **Backend:** Fogu 0.8.7 ou mais novo, com as libs `desktop` 0.7.0 (janela), `hardware` (monitor serial) e `mcu` 0.9.0 (compilar e gravar). O código de `src/` tem anotações de tipo do Fogu 0.8.7
+  (parâmetros, retornos `(T, error)`, constantes), verificadas pelo `fogu check src` e na execução.
 - **Frontend:** React, Vite e Tailwind v4, com componentes **HeroUI v3** e **shadcn/ui**, e CodeMirror 6 como editor.
 
 ## Executar
@@ -12,7 +13,7 @@ A IDE trabalha direto com os arquivos e pastas do disco.
 ```sh
 fogu install                 # libs desktop + hardware (fogu.json)
 cd web && bun install && cd ..
-fogu desktop dev             # janela com hot reload (ou só `fogu .`, Fogu 0.7.4+)
+fogu desktop dev             # janela com hot reload (ou só `fogu .`)
 fogu desktop build           # dist/mcu_ide.exe
 ```
 
@@ -44,7 +45,7 @@ PATH para programas abertos depois dele. A IDE acrescenta essa pasta, a do clang
 | Compilar e gravar | **Verificar** (`fogu check`), **Compilar** (`fogu mcu build`), **Gravar** (`fogu mcu flash`) e **Detectar chip**. A saída aparece em tempo real e os erros vão para a aba Problemas. |
 | Monitor serial | Usa `hardware/serial` a 115200 baud. Envia texto e reinicia a placa por RTS. Fecha sozinho antes de gravar e reabre depois. |
 | Bibliotecas | **Pacotes Fogu**: o catálogo de `fogulang.microaitec.com/api/libs`. Instala, atualiza e remove pacotes globais ou do projeto (`fogu add` / `fogu remove`).<br>**Minhas libs MCU**: cria, edita (código e `lib.json`), copia (projeto ↔ global) e remove libs. |
-| Exemplos | 6 exemplos da IDE sobre **eventos de pino** (filtro *Eventos de pino*) e os 36 da lib `mcu` (0.7.0). Abrem **só para leitura**, direto da lib, que nunca é alterada. **Editar uma cópia** (na faixa acima do editor ou no ícone do exemplo) copia para `exemplos/` do projeto com um nome novo (`nome-2.fg`…), sem sobrescrever nada, e abre a cópia. |
+| Exemplos | 6 exemplos da IDE sobre **eventos de pino** (filtro *Eventos de pino*) e os 70 da lib `mcu` (0.9.0). Abrem **só para leitura**, direto da lib, que nunca é alterada. **Editar uma cópia** (na faixa acima do editor ou no ícone do exemplo) copia para `exemplos/` do projeto com um nome novo (`nome-2.fg`…), sem sobrescrever nada, e abre a cópia. |
 
 Atalhos: `Ctrl+S` salva, `Ctrl+B` compila, `Ctrl+U` grava e `Ctrl+Shift+P` abre a paleta de comandos.
 

@@ -5,17 +5,17 @@ import serial from "hardware/serial"
 import instances from "./instances.fg"
 import time from "fogu:time"
 
-const st = { port: nil, name: nil, baud: 115200, reading: false, gen: 0 }
+const st: map = { port: nil, name: nil, baud: 115200, reading: false, gen: 0 }
 
-export fn status() {
+export fn status(): map {
     return { open: st.port != nil, port: st.name, baud: st.baud }
 }
 
-fn announce() {
+fn announce(): nil {
     desktop.emit("serial.status", status())
 }
 
-export fn close() {
+export fn close(): map {
     st.gen += 1
     if st.port != nil {
         st.port.close()
@@ -27,7 +27,7 @@ export fn close() {
     return status()
 }
 
-fn readChunk() {
+fn readChunk(): (str?, error) {
     const t = st.port.readText(4096, 100ms)?
     if typeof(t) != "str" {
         return "", nil
@@ -35,13 +35,13 @@ fn readChunk() {
     return t, nil
 }
 
-fn reader(gen: int) {
+fn reader(gen: int): nil {
     st.reading = true
     loop {
         if gen != st.gen || st.port == nil {
             break
         }
-        const [text, err] = readChunk()
+        const text, err = readChunk()
         if err != nil {
             desktop.emit("serial.error", err.message)
             close()
@@ -55,7 +55,7 @@ fn reader(gen: int) {
     }
 }
 
-export fn open(p) {
+export fn open(p: any) {
     const name = p?.port ?? "COM5"
     const baud = p?.baud ?? 115200
     close()
@@ -71,7 +71,7 @@ export fn open(p) {
     return status()
 }
 
-export fn send(text) {
+export fn send(text: any) {
     if st.port == nil {
         return nil, error("monitor serial fechado")
     }
@@ -90,7 +90,7 @@ export fn resetBoard() {
     return true
 }
 
-export fn register() {
+export fn register(): nil {
     // outra janela pediu esta porta (para gravar ou abrir o monitor dela)
     instances.onRelease(fn(port) {
         close()

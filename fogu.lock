@@ -2,11 +2,11 @@
   "lockfileVersion": 1,
   "packages": {
     "desktop": {
-      "spec": "https://fogulang.microaitec.com/libs/desktop/0.5.2.tar.gz",
-      "resolved": "https://fogulang.microaitec.com/libs/desktop/0.5.2.tar.gz",
-      "commit": "c2dcc2a9653887c6076253a55e7d07ec5d3f2ef51fa884c9a31e7a0e8d67cd7a",
-      "version": "0.5.2",
-      "integrity": "sha256-85e60aa889256454c81842dec5655c6843749194e4511b0fb67700050733f5b5"
+      "spec": "https://fogulang.microaitec.com/libs/desktop/0.7.0.tar.gz",
+      "resolved": "https://fogulang.microaitec.com/libs/desktop/0.7.0.tar.gz",
+      "commit": "466198a129df68ab0611d991cf23bca5eaf0937c5bad4380899785dbab1b8eb4",
+      "version": "0.7.0",
+      "integrity": "sha256-74ce4a9c2d470a04e5f66127a1aa7ff118dc061e1572ed062b32b253fefaee82"
     },
     "hardware": {
       "spec": "https://fogulang.microaitec.com/libs/hardware/0.1.0.tar.gz",

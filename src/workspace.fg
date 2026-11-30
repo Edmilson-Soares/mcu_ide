@@ -6,16 +6,16 @@ import instances from "./instances.fg"
 import settings from "./settings.fg"
 import { listDir, slash } from "./util.fg"
 
-const SKIP = [".git", "node_modules", ".build", "target", "fogu_modules", ".desktop-data", "dist"]
-const MAX_ENTRIES = 4000
+const SKIP: list<str> = [".git", "node_modules", ".build", "target", "fogu_modules", ".desktop-data", "dist"]
+const MAX_ENTRIES: int = 4000
 
-let root = nil
+let root: str? = nil
 
-export fn current() {
+export fn current(): str? {
     return root
 }
 
-fn kind(name: str) {
+fn kind(name: str): str {
     if name.ends_with(".fg") { return "fogu" }
     if name.ends_with(".json") { return "json" }
     if name.ends_with(".md") { return "markdown" }
@@ -23,13 +23,13 @@ fn kind(name: str) {
 }
 
 // Árvore da pasta: [{ name, path, dir, children? }], pastas primeiro.
-fn walk(dir: str, depth: int, counter) {
-    const [names, err] = listDir(dir)
+fn walk(dir: str, depth: int, counter: map): list<map> {
+    const names, err = listDir(dir)
     if err != nil {
         return []
     }
-    let dirs = []
-    let files = []
+    let dirs: list<map> = []
+    let files: list<map> = []
     for name in names {
         if counter.n >= MAX_ENTRIES {
             break
@@ -55,14 +55,14 @@ fn walk(dir: str, depth: int, counter) {
     return dirs
 }
 
-export fn tree() {
+export fn tree(): map? {
     if root == nil {
         return nil
     }
     return { root: root, name: path.basename(root), children: walk(root, 0, { n: 0 }) }
 }
 
-const BLINK = [
+const BLINK: str = [
     "// Pisca o LED RGB da ESP32-2432S028 (CYD) e escreve no console.",
     "import mcu from \"mcu\"",
     "",
@@ -78,9 +78,9 @@ const BLINK = [
 ].join("\n")
 
 // Cria a estrutura mínima de um projeto MCU numa pasta vazia.
-fn scaffold(dir: str) {
+fn scaffold(dir: str): (nil, error) {
     const main = path.join(dir, "main.fg")
-    const [names, _e] = listDir(dir)
+    const names, _e = listDir(dir)
     if !fs.exists(main) && names != nil && len(names) == 0 {
         fs.writeText(main, BLINK)?
         fs.mkdir(path.join(dir, "libs"))?
@@ -93,7 +93,7 @@ fn scaffold(dir: str) {
 }
 `)?
     }
-    return nil
+    return nil, nil
 }
 
 export fn open(dir: str) {
@@ -110,9 +110,9 @@ export fn open(dir: str) {
 }
 
 // Um caminho tem de estar dentro da pasta aberta ou das libs globais.
-fn inside(p: str, extra) {
+fn inside(p: str, extra: list?): bool {
     const n = slash(path.normalize(p)).lower()
-    let roots = []
+    let roots: list<str> = []
     if root != nil { roots.push(root) }
     for e in extra ?? [] { roots.push(e) }
     for r in roots {
@@ -124,15 +124,15 @@ fn inside(p: str, extra) {
     return false
 }
 
-let extraRoots = []
+let extraRoots: list<str> = []
 
-export fn allowRoot(dir: str) {
+export fn allowRoot(dir: str): nil {
     if !extraRoots.contains(dir) {
         extraRoots.push(dir)
     }
 }
 
-fn guard(p) {
+fn guard(p: any) {
     if typeof(p) != "str" || p == "" {
         return nil, error("caminho inválido")
     }
@@ -142,13 +142,13 @@ fn guard(p) {
     return p
 }
 
-fn refresh() {
+fn refresh(): nil {
     if root != nil {
         desktop.emit("workspace", tree())
     }
 }
 
-export fn register() {
+export fn register(): nil {
     desktop.command("workspace.pick", fn() {
         const dir = desktop.dialog.open({ title: "Abrir pasta do projeto", folder: true })?
         if dir == nil {

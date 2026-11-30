@@ -8,18 +8,18 @@ import process from "fogu:process"
 import time from "fogu:time"
 import { commandLine, envLines, foguExe, isWindows, nativePath, readText, runProc, runScriptHidden, workDir } from "./util.fg"
 
-let nextId = 1
-let running = {}        // id → { label, kind, started }
+let nextId: int = 1
+let running: map = {}        // id → { label, kind, started }
 
-export fn active() {
-    let out = []
+export fn active(): list<map> {
+    let out: list<map> = []
     for id, j in running {
         out.push({ id: int(id), label: j.label, kind: j.kind })
     }
     return out
 }
 
-fn script(id: int, cwd: str, lines, log: str) {
+fn script(id: int, cwd: str, lines: list<str>, log: str): (str?, error) {
     const dir = workDir("jobs")
     if isWindows {
         const file = path.join(dir, `job-${process.pid}-${id}.cmd`)
@@ -31,7 +31,7 @@ fn script(id: int, cwd: str, lines, log: str) {
         }
         body += "exit /b 0\r\n"
         fs.writeText(file, body)?
-        return file
+        return file, nil
     }
     const file = path.join(dir, `job-${process.pid}-${id}.sh`)
     let body = "#!/bin/sh\nset -e\nexport NO_COLOR=1\n"
@@ -40,16 +40,16 @@ fn script(id: int, cwd: str, lines, log: str) {
         body += `${l} >> '${log}' 2>&1\n`
     }
     fs.writeText(file, body)?
-    return file
+    return file, nil
 }
 
 // Inicia uma tarefa. `steps` = lista de [exe, args]. Devolve o id na hora.
-export fn start(label: str, kind: str, cwd: str, steps, meta = nil) {
+export fn start(label: str, kind: str, cwd: str, steps: list, meta: any = nil) {
     const id = nextId
     nextId += 1
     const log = path.join(workDir("jobs"), `job-${process.pid}-${id}.log`)
     fs.writeText(log, "")?
-    let lines = []
+    let lines: list<str> = []
     for s in steps {
         lines.push(commandLine(s[0], s[1]))
     }
@@ -62,11 +62,11 @@ export fn start(label: str, kind: str, cwd: str, steps, meta = nil) {
         let code = -1
         let e = nil
         if isWindows {
-            const [c, ce] = runScriptHidden(cmd)
+            const c, ce = runScriptHidden(cmd)
             code = c ?? -1
             e = ce
         } else {
-            const [r, re] = runProc("sh", [cmd])
+            const r, re = runProc("sh", [cmd])
             if r != nil { code = r.code }
             e = re
         }
@@ -79,7 +79,7 @@ export fn start(label: str, kind: str, cwd: str, steps, meta = nil) {
         let sent = 0
         loop {
             const done = st.finished
-            const [text, _e] = readText(log)
+            const text, _e = readText(log)
             if text != nil && len(text) > sent {
                 desktop.emit("job.log", { id: id, text: text.slice(sent) })
                 sent = len(text)
@@ -103,7 +103,7 @@ export fn start(label: str, kind: str, cwd: str, steps, meta = nil) {
 }
 
 // Interrompe as ferramentas em execução (mcu, cargo/espup, fogu add).
-export fn cancelAll() {
+export fn cancelAll(): bool {
     if isWindows {
         for exe in ["fogu-mcu.exe", "espup.exe"] {
             runProc("taskkill", ["/F", "/T", "/IM", exe])
@@ -115,11 +115,11 @@ export fn cancelAll() {
     return true
 }
 
-export fn fogu(args) {
+export fn fogu(args: list): list {
     return [foguExe(), args]
 }
 
-export fn register() {
+export fn register(): nil {
     desktop.command("jobs.active", fn() { return active() })
     desktop.command("jobs.cancel", fn() { return cancelAll() })
 }

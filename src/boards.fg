@@ -12,8 +12,8 @@ import EX4 from "../examples/pino-04-onpress-onrelease.fg.txt"
 import EX5 from "../examples/pino-05-onedge.fg.txt"
 import EX6 from "../examples/pino-06-oninterrupt.fg.txt"
 
-const IDE_PREFIX = "ide-exemplos/"
-const IDE_EXAMPLES = [
+const IDE_PREFIX: str = "ide-exemplos/"
+const IDE_EXAMPLES: list<map> = [
     { name: "pino-01-onclick.fg", text: EX1 },
     { name: "pino-02-ondblclick.fg", text: EX2 },
     { name: "pino-03-onchange.fg", text: EX3 },
@@ -22,10 +22,10 @@ const IDE_EXAMPLES = [
     { name: "pino-06-oninterrupt.fg", text: EX6 },
 ]
 
-let cache = nil
-let libPath = nil
+let cache: list? = nil
+let libPath: str? = nil
 
-fn between(s: str, a: str, b: str) {
+fn between(s: str, a: str, b: str): str {
     const i = s.index_of(a)
     if i < 0 {
         return ""
@@ -41,7 +41,7 @@ fn between(s: str, a: str, b: str) {
     return rest.slice(0, j).trim()
 }
 
-fn family(chip: str) {
+fn family(chip: str): str {
     const c = chip.lower()
     if c.starts_with("esp32") { return "ESP32" }
     if c.starts_with("stm32") { return "STM32" }
@@ -51,8 +51,8 @@ fn family(chip: str) {
 }
 
 // Converte a tabela de texto de `fogu mcu boards` numa lista.
-export fn parse(text: str) {
-    let boards = []
+export fn parse(text: str): list<map> {
+    let boards: list<map> = []
     let inBoards = false
     for raw in text.lines() {
         const line = raw.replace("\r", "")
@@ -113,7 +113,7 @@ export fn mcuLibrary() {
 }
 
 // Primeira linha de comentário de um exemplo, como descrição.
-fn summary(text: str) {
+fn summary(text: str): str {
     for line in text.lines() {
         const t = line.trim()
         if t.starts_with("//") {
@@ -124,7 +124,7 @@ fn summary(text: str) {
     return ""
 }
 
-fn exampleInfo(name: str, full: str, t: str, source: str) {
+fn exampleInfo(name: str, full: str, t: str, source: str): map {
     return {
         name: name,
         path: full,
@@ -147,7 +147,7 @@ export fn examples() {
     for name in fs.list(dir)? {
         if !name.ends_with(".fg") { continue }
         const full = slash(path.join(dir, name))
-        const [text, _e] = readText(full)
+        const text, _e = readText(full)
         const t = text ?? ""
         out.push(exampleInfo(name, full, t, "mcu"))
     }
@@ -155,7 +155,7 @@ export fn examples() {
 }
 
 // Chips USB-serial comuns nas placas (CH340 da CYD, CP210x, FTDI, ESP USB-JTAG, ST-Link, Arduino).
-const KNOWN = {
+const KNOWN: map<str, str> = {
     "6790": "CH340 (ESP32-2432S028 / CYD)",
     "4292": "CP210x",
     "1027": "FTDI",
@@ -165,13 +165,13 @@ const KNOWN = {
     "11914": "Raspberry Pi Pico",
 }
 
-fn serialList() {
+fn serialList(): (list?, error) {
     const l = serial.list()?
     return l, nil
 }
 
 export fn ports() {
-    const [list, err] = serialList()
+    const list, err = serialList()
     if err != nil {
         // sem a parte nativa da lib hardware: usa a ferramenta mcu
         const r = fogu(["mcu", "ports"])?
@@ -199,7 +199,7 @@ export fn ports() {
     return out
 }
 
-export fn register() {
+export fn register(): nil {
     desktop.command("boards.list", fn() { return list() })
     desktop.command("boards.examples", fn() { return examples() })
     desktop.command("ports.list", fn() { return ports() })

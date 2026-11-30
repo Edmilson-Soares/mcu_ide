@@ -5,10 +5,10 @@ import json from "fogu:json"
 import path from "fogu:path"
 import { parseJson, readText } from "./util.fg"
 
-export const DEFAULT_BOARD = "esp32-2432s028"
-export const DEFAULT_PORT = "COM5"
+export const DEFAULT_BOARD: str = "esp32-2432s028"
+export const DEFAULT_PORT: str = "COM5"
 
-const defaults = {
+const defaults: map = {
     workspace: nil,
     recent: [],
     board: DEFAULT_BOARD,
@@ -20,39 +20,39 @@ const defaults = {
     activeFile: nil,
 }
 
-fn file() {
+fn file(): str {
     return path.join(desktop.dataDir(), "settings.json")
 }
 
-fn load() {
-    const [text, err] = readText(file())
+fn load(): map {
+    const text, err = readText(file())
     if err != nil {
         return defaults.merge({})
     }
-    const [data, perr] = parseJson(text)
+    const data, perr = parseJson(text)
     if perr != nil || typeof(data) != "map" {
         return defaults.merge({})
     }
     return defaults.merge(data)
 }
 
-let current = load()
+let current: map = load()
 
-export fn get() {
+export fn get(): map {
     return current
 }
 
-export fn set(changes) {
+export fn set(changes: any) {
     if typeof(changes) != "map" {
         return nil, error("configurações: esperado um mapa")
     }
     current = current.merge(changes)
     // outras janelas usam o mesmo arquivo: relê e grava só o que mudou aqui
     fs.mkdir(desktop.dataDir())
-    const [text, err] = readText(file())
+    const text, err = readText(file())
     let disk = defaults.merge({})
     if err == nil {
-        const [data, perr] = parseJson(text)
+        const data, perr = parseJson(text)
         if perr == nil && typeof(data) == "map" { disk = disk.merge(data) }
     }
     fs.writeText(file(), json.stringify(disk.merge(changes)))?
@@ -61,7 +61,7 @@ export fn set(changes) {
 
 // Guarda a pasta aberta no topo da lista de recentes (até 8).
 export fn rememberWorkspace(dir: str) {
-    let recent = [dir]
+    let recent: list<str> = [dir]
     for r in current.recent ?? [] {
         if r != dir && len(recent) < 8 {
             recent.push(r)
@@ -70,7 +70,7 @@ export fn rememberWorkspace(dir: str) {
     return set({ workspace: dir, recent: recent })
 }
 
-export fn register() {
+export fn register(): nil {
     desktop.command("settings.get", fn() { return current })
     desktop.command("settings.set", fn(p) { return set(p) })
 }

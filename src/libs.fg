@@ -22,13 +22,13 @@ import LVGL_RS from "../templates/lvgl/lib.rs.txt"
 import LVGL_CONF from "../templates/lvgl/lv_conf.h.txt"
 import LVGL_EX from "../templates/lvgl/exemplo.fg.txt"
 
-export const CATALOG_URL = "https://fogulang.microaitec.com/api/libs"
+export const CATALOG_URL: str = "https://fogulang.microaitec.com/api/libs"
 
-let catalogCache = nil
+let catalogCache: list? = nil
 
 // ---------- pacotes Fogu ----------
 
-fn catalog(force = false) {
+fn catalog(force: bool = false) {
     if catalogCache != nil && !force {
         return catalogCache
     }
@@ -52,15 +52,15 @@ fn catalog(force = false) {
     return out
 }
 
-fn storeDir() {
+fn storeDir(): (str?, error) {
     const r = fogu(["pm", "path"])?
-    return slash(r.stdout.trim())
+    return slash(r.stdout.trim()), nil
 }
 
 // Pacotes no store global: [{ name, id, size }].
-fn installedGlobal() {
+fn installedGlobal(): (list?, error) {
     const r = fogu(["pm", "ls"])?
-    let out = []
+    let out: list<map> = []
     for line in r.stdout.lines() {
         const t = line.trim()
         if t == "" || t.starts_with("store:") || t.contains("package(s)") { continue }
@@ -70,23 +70,23 @@ fn installedGlobal() {
         if at <= 0 { continue }
         out.push({ name: id.slice(0, at), id: id, size: parts.slice(1).join(" ") })
     }
-    return out
+    return out, nil
 }
 
-fn projectManifest() {
+fn projectManifest(): any {
     const root = workspace.current()
     if root == nil { return nil }
     const file = path.join(root, "fogu.json")
-    const [text, err] = readText(file)
+    const text, err = readText(file)
     if err != nil { return nil }
-    const [data, perr] = parseJson(text)
+    const data, perr = parseJson(text)
     if perr != nil { return nil }
     return data
 }
 
-fn installedProject() {
+fn installedProject(): list<map> {
     const m = projectManifest()
-    let out = []
+    let out: list<map> = []
     if m == nil || typeof(m.dependencies) != "map" { return out }
     for name, src in m.dependencies {
         out.push({ name: name, source: str(src) })
@@ -94,7 +94,7 @@ fn installedProject() {
     return out
 }
 
-fn ensureManifest() {
+fn ensureManifest(): (str?, error) {
     const root = workspace.current()
     if root == nil {
         return nil, error("abra uma pasta de projeto primeiro")
@@ -103,17 +103,17 @@ fn ensureManifest() {
     if !fs.exists(file) {
         fs.writeText(file, json.stringify({ name: path.basename(root), version: "0.1.0", entry: "main.fg", dependencies: {} }))?
     }
-    return root
+    return root, nil
 }
 
-fn validName(n) {
+fn validName(n: any): (str?, error) {
     if typeof(n) != "str" || n == "" || n.contains(" ") || n.contains("..") || n.contains("\\") {
         return nil, error(`nome de pacote inválido: ${n}`)
     }
-    return n
+    return n, nil
 }
 
-fn install(p) {
+fn install(p: any) {
     const name = validName(p?.name)?
     let spec = name
     if typeof(p?.version) == "str" && p.version != "" {
@@ -126,7 +126,7 @@ fn install(p) {
     return jobs.start(`Instalar ${spec} (global)`, "lib", desktop.dataDir(), [jobs.fogu(["add", "-g", spec])], { lib: name })
 }
 
-fn update(p) {
+fn update(p: any) {
     const name = validName(p?.name)?
     if p?.scope == "project" {
         const root = ensureManifest()?
@@ -135,11 +135,10 @@ fn update(p) {
     return jobs.start(`Atualizar ${name} (global)`, "lib", desktop.dataDir(), [jobs.fogu(["add", "-g", name])], { lib: name })
 }
 
-fn remove(p) {
+fn remove(p: any) {
     const name = validName(p?.name)?
     const scope = p?.scope ?? "global"
-    let where = "global"
-    if scope == "project" { where = "projeto" }
+    const where = scope == "project" ? "projeto" : "global"
     const ok = desktop.dialog.confirm(`Remover o pacote "${name}" (${where})?`, { title: "Remover biblioteca", kind: "warning", ok: "Remover", cancel: "Cancelar" })?
     if !ok { return false }
     if scope == "project" {
@@ -161,25 +160,25 @@ fn remove(p) {
 
 // ---------- libs MCU do usuário ----------
 
-fn globalLibsDir() {
+fn globalLibsDir(): str {
     const home = process.env("USERPROFILE") ?? process.env("HOME") ?? "."
     const dir = slash(path.join(home, ".fogu", "mcu-libs"))
     fs.mkdir(dir)
     return dir
 }
 
-fn projectLibsDir() {
+fn projectLibsDir(): str? {
     const root = workspace.current()
     if root == nil { return nil }
     return slash(path.join(root, "libs"))
 }
 
-fn readLib(dir: str, scope: str) {
+fn readLib(dir: str, scope: str): map? {
     const name = path.basename(dir)
     let meta = { name: name, version: "0.1.0", description: "", author: "", main: `${name}.fg`, boards: [], kind: "fogu" }
-    const [text, err] = readText(path.join(dir, "lib.json"))
+    const text, err = readText(path.join(dir, "lib.json"))
     if err == nil {
-        const [data, perr] = parseJson(text)
+        const data, perr = parseJson(text)
         if perr == nil && typeof(data) == "map" {
             meta = meta.merge(data)
         }
@@ -193,7 +192,7 @@ fn readLib(dir: str, scope: str) {
 }
 
 fn userLibs() {
-    let out = []
+    let out: list<map> = []
     let sources = [[globalLibsDir(), "global"]]
     const pd = projectLibsDir()
     if pd != nil { sources.push([pd, "project"]) }
@@ -210,7 +209,7 @@ fn userLibs() {
     return out
 }
 
-fn validLibName(n) {
+fn validLibName(n: any): (str?, error) {
     if typeof(n) != "str" || n == "" {
         return nil, error("dê um nome à biblioteca")
     }
@@ -220,10 +219,10 @@ fn validLibName(n) {
             return nil, error("use só letras minúsculas, números e _ no nome (ex.: tela_util)")
         }
     }
-    return n
+    return n, nil
 }
 
-fn libTemplate(name: str, description: str) {
+fn libTemplate(name: str, description: str): str {
     return [
         `// ${name}: ${description}`,
         "//",
@@ -261,7 +260,7 @@ fn libTemplate(name: str, description: str) {
     ].join("\n")
 }
 
-fn exampleTemplate(name: str) {
+fn exampleTemplate(name: str): str {
     return [
         `// Exemplo da biblioteca ${name} na ESP32-2432S028.`,
         "import mcu from \"mcu\"",
@@ -279,7 +278,7 @@ fn exampleTemplate(name: str) {
     ].join("\n")
 }
 
-fn createLib(p) {
+fn createLib(p: any) {
     const name = validLibName(p?.name)?
     const scope = p?.scope ?? "project"
     let base = globalLibsDir()
@@ -341,18 +340,18 @@ fn createLib(p) {
     return readLib(dir, scope)
 }
 
-fn ownedLibDir(dir) {
+fn ownedLibDir(dir: any): (str?, error) {
     if typeof(dir) != "str" { return nil, error("biblioteca inválida") }
     const d = slash(dir).lower()
     const g = globalLibsDir().lower()
     const pd = projectLibsDir()
     if d.starts_with(g + "/") || (pd != nil && d.starts_with(pd.lower() + "/")) {
-        return dir
+        return dir, nil
     }
     return nil, error("essa pasta não é uma biblioteca da IDE")
 }
 
-fn saveMeta(p) {
+fn saveMeta(p: any) {
     const dir = ownedLibDir(p?.dir)?
     const lib = readLib(dir, "")
     if lib == nil { return nil, error("biblioteca não encontrada") }
@@ -373,7 +372,7 @@ fn saveMeta(p) {
     return meta
 }
 
-fn deleteLib(p) {
+fn deleteLib(p: any) {
     const dir = ownedLibDir(p?.dir)?
     const ok = desktop.dialog.confirm(`Excluir a biblioteca "${path.basename(dir)}" e todos os seus arquivos?`, { title: "Remover biblioteca", kind: "warning", ok: "Excluir", cancel: "Cancelar" })?
     if !ok { return false }
@@ -383,7 +382,7 @@ fn deleteLib(p) {
     return true
 }
 
-fn copyTree(src: str, dst: str) {
+fn copyTree(src: str, dst: str): (nil, error) {
     fs.mkdir(dst)?
     for name in fs.list(src)? {
         const a = path.join(src, name)
@@ -394,11 +393,11 @@ fn copyTree(src: str, dst: str) {
             fs.copy(a, b)?
         }
     }
-    return nil
+    return nil, nil
 }
 
 // Copia uma lib global para o projeto (instalar) ou do projeto para a global (publicar).
-fn copyLib(p) {
+fn copyLib(p: any) {
     const dir = ownedLibDir(p?.dir)?
     const name = path.basename(dir)
     let target = globalLibsDir()
@@ -420,8 +419,8 @@ fn copyLib(p) {
 
 // Das libs embutidas num programa ([caminho do .fg]), as que são Rust:
 // [{ name, dir, fg }].
-export fn rustLibs(paths) {
-    let out = []
+export fn rustLibs(paths: list): list<map> {
+    let out: list<map> = []
     for p in paths {
         const dir = path.dirname(slash(str(p)))
         const lib = readLib(dir, "")
@@ -432,7 +431,7 @@ export fn rustLibs(paths) {
     return out
 }
 
-export fn register() {
+export fn register(): nil {
     workspace.allowRoot(globalLibsDir())
     desktop.command("libs.catalog", fn(p) { return catalog(p?.force == true) })
     desktop.command("libs.installed", fn() {

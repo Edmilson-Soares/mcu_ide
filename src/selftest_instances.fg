@@ -28,7 +28,7 @@ if role == "dono" {
 } else {
     print("[pede] outras janelas:", instances.others())
     const t0 = time.now()
-    const [s, err] = monitor.open({ port: port })
+    const s, err = monitor.open({ port: port })
     print(`[pede] abriu em ${time.now() - t0} ms:`, s, err)
     time.delay(1500ms)
     monitor.close()

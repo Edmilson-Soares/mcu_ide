@@ -14,17 +14,17 @@ import { fogu, foguExe, isWindows, nativePath, parseJson, runProc, slash, toolDi
 import RUSTBUILD from "./rustbuild.fg.txt"
 
 // Pasta onde a IDE grava o código já com as libs embutidas e o firmware.
-fn buildDir() {
+fn buildDir(): (str?, error) {
     const root = workspace.current()
     if root == nil {
         return nil, error("abra uma pasta de projeto primeiro")
     }
     const dir = path.join(root, ".build")
     fs.mkdir(dir)?
-    return slash(dir)
+    return slash(dir), nil
 }
 
-fn safeName(name: str) {
+fn safeName(name: str?): str {
     let n = path.basename(name ?? "main.fg")
     if !n.ends_with(".fg") {
         n += ".fg"
@@ -33,16 +33,16 @@ fn safeName(name: str) {
 }
 
 // Grava o código empacotado (main + libs) que o compilador vai ler.
-fn writeSource(p) {
+fn writeSource(p: any): (map?, error) {
     const dir = buildDir()?
     const name = safeName(p?.name)
     const file = slash(path.join(dir, name))
     fs.writeText(file, p?.source ?? "")?
-    return { dir: dir, file: file, name: name }
+    return { dir: dir, file: file, name: name }, nil
 }
 
 // Ação: "build" | "flash" | "detect".
-fn action(p) {
+fn action(p: any) {
     if typeof(p) != "map" {
         return nil, error("parâmetros inválidos")
     }
@@ -82,7 +82,7 @@ fn action(p) {
 }
 
 // Cache do fogu-mcu (onde ficam as crates geradas e o target/ compartilhado).
-fn mcuCache() {
+fn mcuCache(): str {
     const env = process.env("FOGU_MCU_HOME")
     if env != nil && env != "" { return slash(env) }
     if isWindows {
@@ -98,10 +98,10 @@ fn mcuCache() {
 // stubs; 2) rustbuild.fg copia a crate, liga os stubs ao Rust das libs e
 // acrescenta as crates de lib.json; 3) o cargo compila; 4) `fogu mcu flash`
 // grava o ELF (ou `inspect` o confere, ao só compilar).
-fn rustAction(kind, src, board, port, rust, bundled, meta) {
+fn rustAction(kind: str, src: map, board: str, port: str?, rust: list<map>, bundled: list, meta: map) {
     const work = workDir("rust")
     const out = slash(path.join(src.dir, "rust-firmware"))
-    let list = []
+    let list: list<map> = []
     for r in rust {
         let prefix = r.name
         for b in bundled {
@@ -141,10 +141,10 @@ fn rustAction(kind, src, board, port, rust, bundled, meta) {
 }
 
 // Verificação rápida de sintaxe/tipos com `fogu check --json`.
-fn check(p) {
+fn check(p: any) {
     const src = writeSource(p)?
     const r = fogu(["check", "--json", src.name], src.dir)?
-    const [data, err] = parseJson(r.stdout)
+    const data, err = parseJson(r.stdout)
     if err != nil {
         return { ok: r.ok, diagnostics: [], raw: r.stdout + r.stderr }
     }
@@ -152,7 +152,7 @@ fn check(p) {
 }
 
 // O Rust que o compilador mcu gera (para curiosos e depuração).
-fn rust(p) {
+fn rust(p: any) {
     const src = writeSource(p)?
     const board = p?.board ?? settings.get().board
     const r = fogu(["mcu", "rust", src.name, "--board", board], src.dir)?
@@ -162,8 +162,8 @@ fn rust(p) {
     return r.stdout
 }
 
-fn has(exe: str, args) {
-    const [r, err] = runProc(exe, args)
+fn has(exe: str, args: list): bool {
+    const r, err = runProc(exe, args)
     return err == nil && r.ok
 }
 
@@ -173,7 +173,7 @@ fn has(exe: str, args) {
 //   STM32           alvos thumbv7em-none-eabihf (F4) e thumbv7m-none-eabi (F1)
 //   RP2040          alvo thumbv6m-none-eabi
 //   AVR             toolchain nightly com o componente rust-src (linka com rust-lld)
-const FAMILIES = [
+const FAMILIES: list<map> = [
     { id: "esp32", label: "ESP32 (Xtensa)", boards: "esp32-2432s028 (CYD), esp32-2432s028-2usb, esp32-devkitc" },
     { id: "esp32c3", label: "ESP32-C3 (RISC-V)", boards: "esp32c3-devkitm, esp32c3-supermini" },
     { id: "stm32", label: "STM32 (ARM Cortex-M3/M4)", boards: "nucleo-f401re, nucleo-f411re, bluepill, blackpill-f401/f411" },
@@ -181,21 +181,21 @@ const FAMILIES = [
     { id: "avr", label: "AVR (ATmega328P)", boards: "uno, nano, nano-old" },
 ]
 
-const TARGETS = {
+const TARGETS: map<str, list<str>> = {
     esp32c3: ["riscv32imc-unknown-none-elf"],
     stm32: ["thumbv7em-none-eabihf", "thumbv7m-none-eabi"],
     rp2040: ["thumbv6m-none-eabi"],
 }
 
-fn lines(exe: str, args) {
-    const [r, err] = runProc(exe, args)
+fn lines(exe: str, args: list): list<str> {
+    const r, err = runProc(exe, args)
     if err != nil || !r.ok {
         return []
     }
     return r.stdout.lines().map((l) => l.trim()).filter((l) => l != "")
 }
 
-fn startsAny(list, prefix: str) {
+fn startsAny(list: list<str>, prefix: str): bool {
     for l in list {
         if l.starts_with(prefix) { return true }
     }
@@ -203,7 +203,7 @@ fn startsAny(list, prefix: str) {
 }
 
 // Família de uma linha de `fogu mcu toolchain` pelo alvo Rust.
-fn familyOfTarget(target: str) {
+fn familyOfTarget(target: str): str {
     const t = target.lower()
     if t.contains("xtensa") { return "esp32" }
     if t.contains("riscv") { return "esp32c3" }
@@ -217,12 +217,12 @@ fn familyOfTarget(target: str) {
 //   "ready     target thumbv6m-none-eabi                 pico"
 //   "missing   target avr-none (toolchain nightly)       uno, nano, nano-old"
 // -> [{ family, target, toolchain, ok, boards: [..] }], ou nil se o comando não existe.
-fn toolchainLines() {
-    const [r, err] = fogu(["mcu", "toolchain"])
+fn toolchainLines(): list<map>? {
+    const r, err = fogu(["mcu", "toolchain"])
     if err != nil || !r.ok {
         return nil
     }
-    let out = []
+    let out: list<map> = []
     for raw in r.stdout.lines() {
         const line = raw.replace("\r", "").trim()
         const i = line.index_of("target ")
@@ -250,7 +250,7 @@ fn toolchainLines() {
 // Estado de cada família: { id, label, boards, ok, items: [{ name, ok }], commands: [str] }.
 // Com o mcu 0.7.0+ vem de `fogu mcu toolchain` (e `install` usa
 // `fogu mcu toolchain install <placa>`); senão, da detecção própria abaixo.
-export fn toolchain() {
+export fn toolchain(): map {
     const cargo = has("cargo", ["--version"])
     const lines = toolchainLines()
     if lines == nil {
@@ -272,15 +272,14 @@ export fn toolchain() {
         }
         if len(items) == 0 { continue }
         if f.id == "esp32" { items.push({ name: "espup", ok: espup }) }
-        let label = f.boards
-        if len(boards) > 0 { label = boards.join(", ") }
+        const label = len(boards) > 0 ? boards.join(", ") : f.boards
         families.push(f.merge({ boards: label, ok: cargo && len(commands) == 0, items: items, commands: commands }))
     }
     const esp = len(families.filter((f) => f.id == "esp32" && f.ok)) > 0
     return { cargo: cargo, espup: espup, esp: esp, fogu: foguExe(), ready: cargo && esp, families: families, tool: true }
 }
 
-fn toolchainLegacy(cargo) {
+fn toolchainLegacy(cargo: bool): map {
     const espup = has("espup", ["--version"])
     const toolchains = lines("rustup", ["toolchain", "list"])
     const targets = lines("rustup", ["target", "list", "--installed"])
@@ -323,7 +322,7 @@ fn toolchainLegacy(cargo) {
 }
 
 // Instala o que falta de uma família (ou de todas, sem família).
-fn installToolchain(family) {
+fn installToolchain(family: str?) {
     const t = toolchain()
     if !t.cargo {
         return nil, error("instale o Rust primeiro: https://rustup.rs")
@@ -351,7 +350,7 @@ fn installToolchain(family) {
     return jobs.start(`Instalar toolchain: ${names.join(", ")}`, "toolchain", desktop.dataDir(), steps, { family: family })
 }
 
-export fn register() {
+export fn register(): nil {
     desktop.command("mcu.run", fn(p) { return action(p) })
     desktop.command("mcu.check", fn(p) { return check(p) })
     desktop.command("mcu.rust", fn(p) { return rust(p) })
